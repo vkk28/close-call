@@ -550,6 +550,17 @@ export async function onBuildStatus(event: Record<string, unknown>) {
   return { ok: true };
 }
 
+function readCommitHash(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (value && typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    if (typeof rec['hash'] === 'string') return rec['hash'].trim();
+    const target = rec['target'] as Record<string, unknown> | undefined;
+    if (typeof target?.['hash'] === 'string') return target['hash'].trim();
+  }
+  return '';
+}
+
 export async function onPush(event: Record<string, unknown>) {
   if (event['selfGenerated'] === true) return { ok: true };
   const cfg = await loadCompanionConfig();
@@ -570,46 +581,39 @@ export async function onPush(event: Record<string, unknown>) {
   const ref = rawRef.replace(/^refs\/heads\//, '');
   const isClosed = Boolean(push['closed'] || firstChange?.['closed']);
   const explicitNonMain = push['mainbranch'] === false;
-  console.info(
-    JSON.stringify({
-      event: 'close_call.onPush.received',
-      repo: repoRef,
-      eventKeys: Object.keys(event),
-      pushKeys: Object.keys(push),
-      ref,
-      expectedBranch: cfg.mainBranch,
-      isClosed,
-      explicitNonMain,
-    }),
-  );
   if (ref !== cfg.mainBranch || explicitNonMain || isClosed) {
     return { ok: true };
   }
-  const latestCommit = String(
-    push['after'] ??
-      ((firstChange?.['new'] as Record<string, unknown> | undefined)?.['target'] as
-        | Record<string, unknown>
-        | undefined)?.['hash'] ??
-      '',
-  );
+  const latestCommit =
+    readCommitHash(push['after']) ||
+    readCommitHash(firstChange?.['new']) ||
+    (Array.isArray(push['commits']) ? readCommitHash(push['commits'][0]) : '');
   if (!latestCommit) return { ok: true };
 
-  const prevCommit = String(
-    push['before'] ??
-      ((firstChange?.['old'] as Record<string, unknown> | undefined)?.['target'] as
-        | Record<string, unknown>
-        | undefined)?.['hash'] ??
-      '',
-  );
+  const prevCommit =
+    readCommitHash(push['before']) || readCommitHash(firstChange?.['old']);
 
   // Bitbucket Cloud REST API v2.0 /diffstat/{spec} uses head..base (new..old) order
   // (opposite of git diff base..head) to return forward changes introduced in latestCommit.
-  const changedPaths = Array.isArray(event['changedPaths'])
+  let changedPaths = Array.isArray(event['changedPaths'])
     ? (event['changedPaths'] as string[])
     : await fetchChangedFiles(workspace, repo, {
       revision: prevCommit ? `${latestCommit}..${prevCommit}` : latestCommit,
     });
-  if (!changedPaths) return { ok: false };
+  if (!changedPaths && prevCommit && !Array.isArray(event['changedPaths'])) {
+    changedPaths = await fetchChangedFiles(workspace, repo, { revision: latestCommit });
+  }
+  if (!changedPaths) {
+    console.warn(
+      JSON.stringify({
+        event: 'close_call.onPush.diffstat_failed',
+        repo: repoRef,
+        commit: latestCommit.slice(0, 12),
+        prev: prevCommit.slice(0, 12),
+      }),
+    );
+    return { ok: false };
+  }
   console.info(
     JSON.stringify({
       event: 'close_call.onPush',

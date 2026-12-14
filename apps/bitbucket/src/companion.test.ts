@@ -428,4 +428,23 @@ describe('Bitbucket report integrity', () => {
       },
     });
   });
+
+  it('extracts commit hashes when Forge push before/after fields are commit objects', async () => {
+    fakes.asApp.mockResolvedValueOnce(response({ values: [{ new: { path: 'tests/test_operations.py' } }] }));
+    await onPush({
+      ...event,
+      push: {
+        mainbranch: true,
+        ref: 'main',
+        before: { hash: '1111aaaa' },
+        after: { hash: '2222bbbb' },
+        closed: false,
+      },
+    });
+    expect(fakes.asApp.mock.calls[1]?.[0]).toContain('/diffstat/2222bbbb..1111aaaa');
+    expect(sent().at(-1)).toMatchObject({
+      type: 'lookup.relevance',
+      payload: { repo: 'ws/repo', commit: '2222bbbb', changedPaths: ['tests/test_operations.py'] },
+    });
+  });
 });
