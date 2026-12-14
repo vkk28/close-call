@@ -91,7 +91,7 @@ export function buildDependencyIntelligence(
     edges.push({
       fromId: nmNodeId,
       toId: areaNodeId,
-      directness: 'direct_graph',
+      directness: input.graphAvailable ? 'direct_graph' : 'area_clue_fallback',
       whyItMatters: `Confirmed near miss recorded in area "${nm.areaName}".`,
       supportingRecordRef: nm.id,
       affectedSafeguardStatus: nm.safeguardStatus,

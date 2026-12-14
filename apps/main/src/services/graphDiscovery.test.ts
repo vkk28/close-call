@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDbHandle } from '../test-utils/sqliteTestDb';
 import { createCallbackService } from './callbackService';
-import { GRAPH_FALLBACK_NOTICE, type GraphTransport } from '../platform/graph';
+import { createStrategyService } from './strategyService';
+import { createTeamworkGraphClient, GRAPH_FALLBACK_NOTICE, type GraphTransport } from '../platform/graph';
 import { DEFAULT_FV_IDS, DEFAULT_LAYER_IDS } from '../platform/migrations';
 import type { PermissionGate } from '../platform/permissions';
 import type { LlmRunner } from '../platform/llm';
@@ -307,5 +308,155 @@ describe('Package 6 — Genuine Teamwork Graph discovery, negative controls, per
       proposedFix: null,
     });
     expect(resDown.graphFallbackNotice).toBe(GRAPH_FALLBACK_NOTICE);
+  });
+
+  it('supports curated Graph wrapper response shapes, re-filters cached results on permission revocation, and preserves fallback provenance in inbox & dependency intelligence', async () => {
+    handle = await createTestDb();
+    await seedUnrelatedProjects(handle, 'pq-shared-repo-v1');
+    const { db } = handle;
+
+    let transportCalls = 0;
+    const wrappedTransport: GraphTransport = {
+      async execute(_q, _vars, operationName) {
+        transportCalls += 1;
+        if (operationName === 'closecall_work_item_dev_artifacts') {
+          return {
+            status: 200,
+            body: {
+              data: {
+                jiraWorkItemDevelopmentArtifacts: {
+                  __typename: 'JiraWorkItemDevelopmentArtifactsResponse',
+                  data: {
+                    edges: [
+                      {
+                        node: {
+                          __typename: 'PullRequest',
+                          id: 'ari:cloud:bitbucket::pullrequest/ws/shared-payments-lib/1',
+                          title: 'Retry fix',
+                          containerId: SHARED_REPO_ARI,
+                        },
+                      },
+                    ],
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                  },
+                },
+              },
+            },
+          };
+        }
+        if (operationName === 'closecall_shared_repo_persisted') {
+          return {
+            status: 200,
+            body: {
+              data: {
+                customQuery: {
+                  data: [
+                    { projectKey: 'ORBIT', repoAri: SHARED_REPO_ARI, issueAri: 'ari:cloud:jira::issue/8002' },
+                    { projectKey: 'SECRET', repoAri: SHARED_REPO_ARI, issueAri: 'ari:cloud:jira::issue/9999' },
+                  ],
+                },
+              },
+            },
+          };
+        }
+        return { status: 200, body: { data: {} } };
+      },
+    };
+
+    const graph = createTeamworkGraphClient(db, wrappedTransport);
+    let allowOrbit = true;
+    const canAccess = async (projectKey: string) =>
+      projectKey === 'NOVA' || (projectKey === 'ORBIT' && allowOrbit);
+
+    // First call populates graph_cache AFTER filtering out SECRET
+    const first = await graph.findTeamsSharingRisk({
+      viewerAccountId: 'acc_u',
+      issueAri: 'ari:cloud:jira::issue/7001',
+      sourceProjectKey: 'NOVA',
+      persistedQueryKey: 'pq-shared-repo-v1',
+      canAccessProject: canAccess,
+    });
+    expect(first.ok).toBe(true);
+    expect(first.data?.map((d) => d.projectKey)).toEqual(['ORBIT']);
+    expect(handle.dumpAllRowsText()).not.toContain('SECRET');
+    expect(transportCalls).toBe(2);
+
+    // Revoke access to ORBIT within cache TTL -> cached read MUST re-filter and return []
+    allowOrbit = false;
+    const second = await graph.findTeamsSharingRisk({
+      viewerAccountId: 'acc_u',
+      issueAri: 'ari:cloud:jira::issue/7001',
+      sourceProjectKey: 'NOVA',
+      persistedQueryKey: 'pq-shared-repo-v1',
+      canAccessProject: canAccess,
+    });
+    expect(second.ok).toBe(true);
+    expect(second.data).toEqual([]);
+    expect(transportCalls).toBe(2); // Served from cache without leaking revoked ORBIT
+
+    // Verify fallback provenance & explicit GRAPH_FALLBACK_NOTICE survive in callback inbox & dependency intelligence
+    handle.close();
+    handle = await createTestDb();
+    await seedUnrelatedProjects(handle, null); // Unconfigured persisted query key
+    const now = '2026-12-14 08:05:00.000';
+    // Add shared code clue between NOVA and ORBIT so fallback finds ORBIT honestly via clues
+    await handle.db.execute(
+      `INSERT INTO code_clues (id, clue, kind, project_id, close_call_id, issue_id, source_ref, created_at)
+       VALUES ('01CLUE_FB_1', 'src/shared/retry.ts', 'path', 'NOVA', '01CC_NOVA_0001', '7001', 'jira:issue:7001', ?),
+              ('01CLUE_FB_2', 'src/shared/retry.ts', 'path', 'ORBIT', NULL, '8002', 'jira:issue:8002', ?)`,
+      [now, now],
+    );
+    const permsAll: PermissionGate = {
+      visibleTo: async (_v, refs) => Object.fromEntries(refs.map((r) => [r, true])),
+      isViewerInTeam: async () => true,
+      canCreateJiraComponent: async () => true,
+    };
+    const transportUnavailable: GraphTransport = {
+      async execute() {
+        return { status: 503, body: { errors: [{ message: 'Graph unavailable' }] } };
+      },
+    };
+    const cbSvc = createCallbackService({
+      db: handle.db,
+      llm: dummyLlm,
+      permissions: permsAll,
+      jobs: dummyJobs,
+      productApi: dummyProductApi,
+      graphTransport: transportUnavailable,
+    });
+    const drafted = await cbSvc.draftCallbackForCloseCall({
+      viewerAccountId: 'acc_u',
+      closeCallId: '01CC_NOVA_0001',
+      sourceProjectId: 'NOVA',
+      sourceIssueId: '7001',
+      areaId: '01AREA_NOVA_01',
+      faultVectorId: DEFAULT_FV_IDS['retry_idempotency']!,
+      lesson: 'Deduplicate captures per distinct operation.',
+      proposedFix: null,
+    });
+    expect(drafted.graphFallbackNotice).toBe(GRAPH_FALLBACK_NOTICE);
+    expect(drafted.callbackId).toBeTruthy();
+    await cbSvc.approveCallback('acc_admin', {
+      callbackId: drafted.callbackId!,
+      lesson: 'Deduplicate captures per distinct operation.',
+      proposedFix: null,
+    });
+
+    const inbox = await cbSvc.getCallbackInbox('acc_u', 'ORBIT');
+    expect(inbox.graphFallbackNotice).toBe(GRAPH_FALLBACK_NOTICE);
+    expect(inbox.callbacks).toHaveLength(1);
+    expect(inbox.callbacks[0]!.matchInfo?.method).toBe('clues');
+    expect(inbox.callbacks[0]!.matchInfo?.reasons[0]).toBe('Matching area or code clue');
+
+    const stratSvc = createStrategyService({
+      db: handle.db,
+      permissions: permsAll,
+      productApi: dummyProductApi,
+      graphTransport: transportUnavailable,
+    });
+    const dep = await stratSvc.getDependencyIntelligence('acc_u', 'NOVA');
+    expect(dep.graphAvailable).toBe(false);
+    expect(dep.graphFallbackNotice).toBe(GRAPH_FALLBACK_NOTICE);
+    expect(dep.edges.every((e) => e.directness === 'area_clue_fallback')).toBe(true);
   });
 });

@@ -51,6 +51,49 @@ function isRetryableStatus(status: number, errors?: Array<{ message?: string }>)
   return false;
 }
 
+function unwrapGraphConnection(raw: unknown): {
+  edges?: Array<{ node?: Record<string, unknown> }>;
+  pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+} | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (Array.isArray(obj['edges'])) {
+    return obj as {
+      edges?: Array<{ node?: Record<string, unknown> }>;
+      pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+    };
+  }
+  for (const wrapperKey of ['data', 'artifacts', 'connection']) {
+    const nested = obj[wrapperKey];
+    if (nested && typeof nested === 'object' && Array.isArray((nested as Record<string, unknown>)['edges'])) {
+      return nested as {
+        edges?: Array<{ node?: Record<string, unknown> }>;
+        pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+      };
+    }
+  }
+  return null;
+}
+
+function extractRepoAriFromArtifactNode(node?: Record<string, unknown>): {
+  repoAri: string;
+  prTitle?: string;
+} {
+  const repository = node?.['repository'] as { id?: string } | undefined;
+  const pullRequest = node?.['pullRequest'] as { title?: string; containerId?: string } | undefined;
+  const typename = typeof node?.['__typename'] === 'string' ? node['__typename'] : '';
+  const isRepoType = typename === 'ExternalRepository' || typename === 'Repository';
+  const repoAri =
+    repository?.id ||
+    (isRepoType && typeof node?.['id'] === 'string' ? node['id'] : '') ||
+    (typeof node?.['containerId'] === 'string' ? node['containerId'] : '') ||
+    pullRequest?.containerId ||
+    '';
+  const prTitle =
+    pullRequest?.title ?? (typeof node?.['title'] === 'string' ? node['title'] : undefined);
+  return { repoAri, prTitle };
+}
+
 export function createTeamworkGraphClient(
   db: DbClient,
   transport: GraphTransport = forgeGraphTransport,
@@ -209,9 +252,7 @@ export function createTeamworkGraphClient(
       }
     `;
     const res = await runSingleQuery('health_probe', probeQuery, { id: probeAri }, 1);
-    const conn = res.data?.['jiraWorkItemDevelopmentArtifacts'] as
-      | { edges?: unknown[] }
-      | undefined;
+    const conn = unwrapGraphConnection(res.data?.['jiraWorkItemDevelopmentArtifacts']);
     const healthy = Boolean(res.ok && conn && Array.isArray(conn.edges) && conn.edges.length > 0);
     await recordHealth(jobKey, healthy, {
       probed: true,
@@ -345,7 +386,17 @@ export function createTeamworkGraphClient(
     const cached = await readCache<
       Array<{ projectKey: string; repoAri: string; issueAri: string }>
     >(params.viewerAccountId, cacheKey);
-    if (cached) return { ok: true, data: cached, reason: null, fallbackNotice: null };
+    if (cached) {
+      const visibleCached: Array<{ projectKey: string; repoAri: string; issueAri: string }> = [];
+      for (const item of cached) {
+        if (item.projectKey === params.sourceProjectKey) continue;
+        if (params.canAccessProject && !(await params.canAccessProject(item.projectKey))) {
+          continue;
+        }
+        visibleCached.push(item);
+      }
+      return { ok: true, data: visibleCached, reason: null, fallbackNotice: null };
+    }
 
     const devArtifacts = await runPagedQuery<{ repoAri: string; prTitle?: string }>({
       operation: 'work_item_dev_artifacts',
@@ -365,33 +416,11 @@ export function createTeamworkGraphClient(
       `,
       variables: { issueId: params.issueAri },
       extractConnection: (data) => {
-        const c = data['jiraWorkItemDevelopmentArtifacts'] as
-          | {
-              edges?: Array<{
-                node?: {
-                  __typename?: string;
-                  id?: string;
-                  containerId?: string;
-                  title?: string;
-                  repository?: { id?: string };
-                  pullRequest?: { title?: string };
-                };
-              }>;
-              pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
-            }
-          | undefined;
+        const c = unwrapGraphConnection(data['jiraWorkItemDevelopmentArtifacts']);
         if (!c) return null;
         return {
           nodes: (c.edges ?? [])
-            .map((e) => {
-              const n = e.node;
-              const repoAri =
-                n?.repository?.id ??
-                (n?.__typename === 'ExternalRepository' ? n.id : n?.containerId) ??
-                '';
-              const prTitle = n?.pullRequest?.title ?? n?.title;
-              return { repoAri, prTitle };
-            })
+            .map((e) => extractRepoAriFromArtifactNode(e.node))
             .filter((n) => Boolean(n.repoAri)),
           hasNextPage: Boolean(c.pageInfo?.hasNextPage),
           endCursor: c.pageInfo?.endCursor ?? null,
@@ -460,9 +489,13 @@ export function createTeamworkGraphClient(
           fallbackNotice: GRAPH_FALLBACK_NOTICE,
         };
       }
-      const rows =
-        ((res.data['teamworkGraphPersistedQuery'] as { rows?: Array<Record<string, unknown>> } | undefined)
-          ?.rows ?? []);
+      const persisted = res.data['teamworkGraphPersistedQuery'] as
+        | { rows?: Array<Record<string, unknown>> }
+        | undefined;
+      const custom = res.data['customQuery'] as
+        | { rows?: Array<Record<string, unknown>>; data?: Array<Record<string, unknown>> }
+        | undefined;
+      const rows = persisted?.rows ?? custom?.rows ?? custom?.data ?? [];
       for (const r of rows) {
         if (typeof r['projectKey'] === 'string' && r['projectKey'] !== params.sourceProjectKey) {
           if (params.canAccessProject && !(await params.canAccessProject(r['projectKey']))) {

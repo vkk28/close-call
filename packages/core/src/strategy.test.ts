@@ -823,6 +823,26 @@ describe('Cross-team verification matrix (#2), Decision drift (#9), Dependencies
     });
 
     expect(dep.hasDemoData).toBe(true);
+
+    const fallbackDep = buildDependencyIntelligence({
+      projectId: 'BILL',
+      graphAvailable: false,
+      graphFallbackNotice: "Couldn't check the Teamwork Graph; used Jira data.",
+      restrictedCount: 0,
+      nearMisses: [
+        {
+          id: 'NM1',
+          consequence: 'Double capture',
+          areaName: 'billing-retry',
+          safeguardStatus: 'protection_lost',
+          isDemo: false,
+        },
+      ],
+      affectedTeams: [],
+      openWorkItems: [],
+      revisedRules: [],
+    });
+    expect(fallbackDep.edges.every((e) => e.directness === 'area_clue_fallback')).toBe(true);
     expect(dep.restrictedCount).toBe(1);
     expect(dep.openWorkAtRisk.map((w) => w.issueKey)).toEqual(['BILL-10', 'BILL-15', 'BILL-20']);
     expect(dep.nodes.some((n) => n.kind === 'policy')).toBe(true);
