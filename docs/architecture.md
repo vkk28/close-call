@@ -77,7 +77,7 @@ https://mcp.atlassian.com/forge/61041140-819e-4193-a97a-247e46fcc01a
 | `complete_fire_drill` | `UPDATE` | **Write** (attested receipt) | Submits per-version local fire-drill results against a single-use token, recording an `Attested` receipt pending human confirmation (never `CI-confirmed` or `Observed`). |
 <!-- mcp-inventory:end -->
 
-Three additional read-only actions (`get_exposure_check`, `list_callbacks`, `explain_hole`) are declared under `rovo:agent` for Ask Rovo and are not part of the 10-tool `rovo:mcp` module.
+Three additional read-only actions (`get_exposure_check`, `list_callbacks`, `explain_hole`) are declared under `rovo:agent` for Ask Rovo and are not part of the 10-tool `rovo:mcp` module. On `development` installations, Atlassian's Forge MCP gateway (`integrations-service`) exposes each tool name with a `_development` suffix (for example, `query_org_memory_development` and `investigate_change_risk_development`).
 
 ## Bitbucket replay pipeline, test-identity collection & challenge binding
 
