@@ -27,7 +27,7 @@ Inside **Explore a complete example** (identifiable by the persistent **Read-Onl
 
 ## Prerequisites: main app vs optional integrations
 
-> **Installation note:** This repository currently contains **no public production install link** (both apps remain in `development` on `one-atlas-inhy.atlassian.net` and `bitbucket.org/codegeist-2026_2808`; see [decisions D-017](decisions.md) and [forum questions draft](forum-question-draft.md)).
+> **Installation note:** Both `Close Call` (`apps/main`) and `Close Call Bitbucket` (`apps/bitbucket`) are deployed to **`production` `v2.0.0`** (with `development` active at `v2.13.0` and `v2.6.0` on `one-atlas-inhy.atlassian.net` and `bitbucket.org/codegeist-2026_2808`). Public installation URLs are generated once **Sharing** is toggled on in Atlassian Developer Console (see [decisions D-017](decisions.md)).
 
 ### Main Forge app (`apps/main`) — required install prerequisites
 - A disposable Atlassian Cloud site with **Jira** installed (Confluence is optional in `app.compatibility`).
