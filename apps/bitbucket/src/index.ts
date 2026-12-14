@@ -359,13 +359,16 @@ export async function onBuildStatus(event: Record<string, unknown>) {
       event['commit'] ??
       'unknown',
   );
-  const pipelineUuid = String(commitStatus['key'] ?? commitStatus['uuid'] ?? '');
+  const pipelineKey = String(commitStatus['key'] ?? commitStatus['uuid'] ?? '');
+  const buildUrl = String(commitStatus['url'] ?? '');
+  const buildNumberMatch = buildUrl.match(/\/pipelines\/results\/(\d+)\b/);
+  const buildNumber = buildNumberMatch?.[1] ? Number(buildNumberMatch[1]) : null;
 
   await sendBridgeMessage(
     {
       type: 'signal.build_status',
       sentAt: new Date().toISOString(),
-      payload: { repo: repoRef, branch, commit, state, pipelineUuid: pipelineUuid || null },
+      payload: { repo: repoRef, branch, commit, state, pipelineUuid: pipelineKey || null },
     },
     cfg,
   );
@@ -373,7 +376,7 @@ export async function onBuildStatus(event: Record<string, unknown>) {
   await rememberTrackedRepo({ workspace, repo, repoRef });
 
   // Test-report watch & replay collection on completed main-branch builds (section 7.3 + #1/#17)
-  if ((state === 'SUCCESSFUL' || state === 'FAILED') && branch === cfg.mainBranch && pipelineUuid) {
+  if ((state === 'SUCCESSFUL' || state === 'FAILED') && branch === cfg.mainBranch && (pipelineKey || buildNumber !== null)) {
     const lookup = await sendBridgeMessage<{ tests?: Array<{ identifier: string }> }>(
       {
         type: 'lookup.safeguards',
@@ -384,8 +387,37 @@ export async function onBuildStatus(event: Record<string, unknown>) {
     );
     const watchedIds = new Set((lookup.data?.tests ?? []).map((t) => t.identifier));
     if (watchedIds.size > 0) {
-      const steps = await fetchPipelineSteps(workspace, repo, pipelineUuid);
-      if (!steps) return { ok: true };
+      let resolvedPipelineUuid = pipelineKey;
+      let steps = resolvedPipelineUuid
+        ? await fetchPipelineSteps(workspace, repo, resolvedPipelineUuid)
+        : null;
+
+      // Live Bitbucket build-status events often send a build key (e.g. "-12345") instead of
+      // the pipeline UUID; resolve the real pipeline UUID from recent pipelines by build number or commit.
+      if (!steps) {
+        const recent = await fetchRecentPipelines(workspace, repo, 15);
+        const matched =
+          (buildNumber !== null ? recent.find((p) => p.buildNumber === buildNumber) : undefined) ??
+          recent.find(
+            (p) =>
+              p.stateName === 'COMPLETED' &&
+              p.branch === branch &&
+              p.commitSha === commit &&
+              p.customPattern === 'close-call-replay',
+          ) ??
+          recent.find(
+            (p) =>
+              p.stateName === 'COMPLETED' &&
+              p.branch === branch &&
+              p.commitSha === commit,
+          );
+        if (matched) {
+          resolvedPipelineUuid = matched.uuid;
+          steps = await fetchPipelineSteps(workspace, repo, resolvedPipelineUuid);
+        }
+      }
+
+      if (!steps || !resolvedPipelineUuid) return { ok: true };
 
       // Custom `close-call-replay` pipeline: collect all variant steps and send signed report.replay_result!
       if (steps.some((s) => /^Close Call replay/i.test(s.name))) {
@@ -394,7 +426,7 @@ export async function onBuildStatus(event: Record<string, unknown>) {
           repo,
           repoRef,
           commit,
-          pipelineUuid,
+          pipelineUuid: resolvedPipelineUuid,
           steps,
           cfg,
         });
@@ -405,7 +437,7 @@ export async function onBuildStatus(event: Record<string, unknown>) {
       const matchingCases: Array<{ id: string; status: 'passed' | 'failed' | 'skipped' | 'error' }> = [];
 
       for (const step of steps) {
-        const cases = await fetchStepTestCases(workspace, repo, pipelineUuid, step.uuid);
+        const cases = await fetchStepTestCases(workspace, repo, resolvedPipelineUuid, step.uuid);
         if (cases === null) return { ok: true };
         totalCases += cases.length;
         for (const c of cases) {
@@ -423,7 +455,7 @@ export async function onBuildStatus(event: Record<string, unknown>) {
             repo: repoRef,
             branch,
             commit,
-            pipelineUuid,
+            pipelineUuid: resolvedPipelineUuid,
             totalCases,
             cases: matchingCases,
           },
@@ -435,7 +467,7 @@ export async function onBuildStatus(event: Record<string, unknown>) {
           workspace,
           repo,
           repoRef,
-          lastReportedMainPipeline: pipelineUuid,
+          lastReportedMainPipeline: resolvedPipelineUuid,
         });
       }
     }
@@ -468,10 +500,18 @@ export async function onPush(event: Record<string, unknown>) {
   );
   if (!latestCommit) return { ok: true };
 
+  const prevCommit = String(
+    push['before'] ??
+      ((changes[0]?.['old'] as Record<string, unknown> | undefined)?.['target'] as
+        | Record<string, unknown>
+        | undefined)?.['hash'] ??
+      '',
+  );
+
   const changedPaths = Array.isArray(event['changedPaths'])
     ? (event['changedPaths'] as string[])
     : await fetchChangedFiles(workspace, repo, {
-      revision: push['before'] ? `${push['before']}..${latestCommit}` : latestCommit,
+      revision: prevCommit ? `${prevCommit}..${latestCommit}` : latestCommit,
     });
   if (!changedPaths) return { ok: false };
 

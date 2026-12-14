@@ -193,6 +193,7 @@ export async function fetchCommitDiffExcerpt(
 
 export interface PipelineSummary {
   uuid: string;
+  buildNumber: number | null;
   commitSha: string;
   branch: string;
   stateName: string;
@@ -215,6 +216,7 @@ export async function fetchPipelineDetails(
     if (!res.ok) return null;
     const p = (await res.json()) as {
       uuid?: string;
+      build_number?: number;
       target?: {
         ref_name?: string;
         commit?: { hash?: string };
@@ -232,6 +234,7 @@ export async function fetchPipelineDetails(
     }
     return {
       uuid: String(p.uuid),
+      buildNumber: typeof p.build_number === 'number' ? p.build_number : null,
       commitSha: String(p.target?.commit?.hash ?? ''),
       branch: String(p.target?.ref_name ?? ''),
       stateName: String(p.state?.name ?? ''),
@@ -262,6 +265,7 @@ export async function fetchRecentPipelines(
     const data = (await res.json()) as {
       values?: Array<{
         uuid?: string;
+        build_number?: number;
         target?: {
           ref_name?: string;
           commit?: { hash?: string };
@@ -282,6 +286,7 @@ export async function fetchRecentPipelines(
         }
         return {
           uuid: String(p.uuid),
+          buildNumber: typeof p.build_number === 'number' ? p.build_number : null,
           commitSha: String(p.target?.commit?.hash ?? ''),
           branch: String(p.target?.ref_name ?? ''),
           stateName: String(p.state?.name ?? ''),

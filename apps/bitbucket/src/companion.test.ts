@@ -340,4 +340,69 @@ describe('Bitbucket report integrity', () => {
       'report.test_report',
     ]);
   });
+
+  it('resolves real pipeline UUID from buildStatus.url / recent pipelines when buildStatus.key is not a UUID', async () => {
+    fakes.asApp
+      // Initial fetchPipelineSteps(key="-98765") returns 404 (not a UUID)
+      .mockResolvedValueOnce(response({}, 404))
+      // fetchRecentPipelines matches build_number 7 -> {real-pipe-uuid-7}
+      .mockResolvedValueOnce(
+        response({
+          values: [
+            {
+              uuid: '{real-pipe-uuid-7}',
+              build_number: 7,
+              state: { name: 'COMPLETED' },
+              target: {
+                ref_name: 'main',
+                commit: { hash: 'abc1234' },
+                selector: { type: 'custom', pattern: 'close-call-replay' },
+              },
+              variables: [{ key: 'CC_RUN_ID', value: '01RUN_LIVE_7' }],
+            },
+          ],
+        }),
+      )
+      // fetchPipelineSteps for {real-pipe-uuid-7}
+      .mockResolvedValueOnce(
+        response({
+          values: [
+            { uuid: 'st-corr', name: 'Close Call replay: corrected', state: { result: { name: 'SUCCESSFUL' } } },
+          ],
+        }),
+      )
+      // fetchPipelineDetails for {real-pipe-uuid-7}
+      .mockResolvedValueOnce(
+        response({
+          uuid: '{real-pipe-uuid-7}',
+          build_number: 7,
+          target: { commit: { hash: 'abc1234' }, selector: { type: 'custom', pattern: 'close-call-replay' } },
+          variables: [{ key: 'CC_RUN_ID', value: '01RUN_LIVE_7' }],
+        }),
+      )
+      // fetchStepTestCases for st-corr
+      .mockResolvedValueOnce(
+        response({ values: [{ name: 'test_retry', class_name: 'Ops', status: 'PASSED' }] }),
+      );
+
+    await onBuildStatus({
+      ...event,
+      buildStatus: {
+        state: 'SUCCESSFUL',
+        refName: 'main',
+        key: '-98765',
+        url: 'https://bitbucket.org/ws/repo/pipelines/results/7',
+        commit: { hash: 'abc1234' },
+      },
+    });
+
+    const replayMsg = sent().find((m) => m.type === 'report.replay_result');
+    expect(replayMsg).toBeDefined();
+    expect(replayMsg.payload).toMatchObject({
+      runId: '01RUN_LIVE_7',
+      repo: 'ws/repo',
+      commit: 'abc1234',
+      pipelineUuid: '{real-pipe-uuid-7}',
+    });
+  });
 });
