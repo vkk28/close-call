@@ -848,8 +848,13 @@ export function createStrategyService(deps: StrategyServiceDeps) {
       }
     }
 
-    const staleReplays = await db.queryRows<{ id: string; challenge_id: string; repo_ref: string }>(
-      `SELECT id, challenge_id, repo_ref FROM replays
+    const staleReplays = await db.queryRows<{
+      id: string;
+      challenge_id: string;
+      repo_ref: string;
+      created_at: string;
+    }>(
+      `SELECT id, challenge_id, repo_ref, created_at FROM replays
        WHERE result = 'queued' AND created_at < ?`,
       [replayCutoff],
     );
@@ -865,6 +870,15 @@ export function createStrategyService(deps: StrategyServiceDeps) {
       );
       if (upd.affectedRows > 0) {
         recoveredReplays += 1;
+        const newerCompleted = await db.queryOne<{ id: string }>(
+          `SELECT id FROM replays
+           WHERE challenge_id = ? AND repo_ref = ? AND path = 'normal'
+             AND result IN ('pass', 'miss', 'inconclusive')
+             AND (created_at > ? OR (created_at = ? AND id > ?))
+           LIMIT 1`,
+          [rp.challenge_id, rp.repo_ref, rp.created_at, rp.created_at, rp.id],
+        );
+        if (newerCompleted) continue;
         const ch = await db.queryOne<{ hole_id: string }>(
           'SELECT hole_id FROM challenges WHERE id = ?',
           [rp.challenge_id],

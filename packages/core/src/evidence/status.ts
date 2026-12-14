@@ -24,6 +24,7 @@ export type SafeguardStatusEvent =
       checkedAt: string;
       normalOutcome: 'pass' | 'miss' | 'inconclusive';
       directOutcome?: 'pass' | 'miss' | 'inconclusive' | null;
+      missReason?: string | null;
       inconclusiveReason?: string | null;
     }
   | {
@@ -94,12 +95,13 @@ export function transitionSafeguardStatus(
   }
 
   if (event.type === 'test_report') {
-    // Guard: incomplete report (0 cases or >50% drop) -> inconclusive, NEVER protection_lost
+    // Guard: incomplete report (0 cases or >50% drop) -> inconclusive, NEVER clears an active protection_lost
     if (isReportIncomplete(event.totalCases, event.previousTotalCases)) {
+      const keepLost = current.status === 'protection_lost';
       const next: SafeguardStatusState = {
         ...current,
-        status: 'inconclusive',
-        reason: 'test report incomplete',
+        status: keepLost ? 'protection_lost' : 'inconclusive',
+        reason: keepLost ? current.reason : 'test report incomplete',
         lastCheckedAt: event.checkedAt,
       };
       return {
@@ -199,10 +201,12 @@ export function transitionSafeguardStatus(
 
   // event.type === 'replay'
   if (event.normalOutcome === 'inconclusive') {
+    // Only a complete normal-path pass may clear protection_lost; inconclusive or direct-only runs must preserve it.
+    const keepLost = current.status === 'protection_lost';
     const next: SafeguardStatusState = {
       ...current,
-      status: 'inconclusive',
-      reason: event.inconclusiveReason ?? 'Replay controls failed',
+      status: keepLost ? 'protection_lost' : 'inconclusive',
+      reason: keepLost ? current.reason : (event.inconclusiveReason ?? 'Replay controls failed'),
       lastCheckedAt: event.checkedAt,
     };
     return {
@@ -215,9 +219,10 @@ export function transitionSafeguardStatus(
 
   if (event.normalOutcome === 'miss') {
     const diagnosis =
-      event.directOutcome === 'pass'
+      event.missReason ??
+      (event.directOutcome === 'pass'
         ? 'tests not selected in the normal build'
-        : 'the test no longer catches it';
+        : 'the test no longer catches it');
     const next: SafeguardStatusState = {
       ...current,
       status: 'protection_lost',

@@ -101,6 +101,48 @@ describe('Safeguard history across repeated reports and replays', () => {
     });
     expect(replay.next).toMatchObject({ reason: 'Control timed out', lastPassAt: earlier });
   });
+
+  it('never allows an inconclusive replay or incomplete test report to clear an active protection_lost alert', () => {
+    const lostState: SafeguardStatusState = {
+      status: 'protection_lost',
+      reason: 'assertion weakened — every expected test ran, yet the defect passed undetected',
+      lastPassAt: earlier,
+      firstMissAt: checkedAt,
+      lastCheckedAt: checkedAt,
+      previousTotalCases: 4,
+    };
+    const incReplay = transitionSafeguardStatus(lostState, {
+      type: 'replay',
+      checkedAt: later,
+      normalOutcome: 'inconclusive',
+      inconclusiveReason: 'Patch did not apply cleanly for version "original".',
+    });
+    expect(incReplay.next.status).toBe('protection_lost');
+    expect(incReplay.next.firstMissAt).toBe(checkedAt);
+    expect(incReplay.next.reason).toContain('assertion weakened');
+
+    const incReport = transitionSafeguardStatus(lostState, {
+      type: 'test_report',
+      checkedAt: later,
+      totalCases: 0,
+      previousTotalCases: 4,
+      present: false,
+      passed: false,
+      hasActiveChallenge: true,
+    });
+    expect(incReport.next.status).toBe('protection_lost');
+    expect(incReport.next.firstMissAt).toBe(checkedAt);
+
+    // Explicit missReason is preserved on protection_lost transitions
+    const weakened = transitionSafeguardStatus(protectedState, {
+      type: 'replay',
+      checkedAt: later,
+      normalOutcome: 'miss',
+      missReason: 'assertion weakened — every expected test ran, yet the defect passed undetected',
+    });
+    expect(weakened.next.status).toBe('protection_lost');
+    expect(weakened.next.reason).toContain('assertion weakened');
+  });
 });
 
 describe('Independent evidence labels', () => {

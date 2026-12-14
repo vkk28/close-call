@@ -394,7 +394,15 @@ export function createBridgeService(deps: BridgeServiceDeps) {
           return { accepted: true, observedFailures: failed.length };
         }
 
-        // Main-branch report -> record test_report_checks & run status state machine
+        // Main-branch report -> deduplicate repeat pipeline delivery, record check & run state machine
+        const alreadyChecked = await db.queryOne<{ id: string }>(
+          'SELECT id FROM test_report_checks WHERE repo_ref = ? AND pipeline_uuid = ? LIMIT 1',
+          [p.repo, p.pipelineUuid],
+        );
+        if (alreadyChecked) {
+          return { accepted: true, duplicate: true, updates: [] };
+        }
+
         const prevCheck = await db.queryOne<{ total_cases: number }>(
           'SELECT total_cases FROM test_report_checks WHERE repo_ref = ? ORDER BY checked_at DESC LIMIT 1',
           [p.repo],
@@ -566,6 +574,7 @@ export function createBridgeService(deps: BridgeServiceDeps) {
           commit_sha: string;
           result: string;
           provenance: string;
+          created_at: string;
         }>('SELECT * FROM replays WHERE id = ?', [p.runId]);
         if (!replay) {
           return { accepted: false, error: 'Unknown replay runId' };
@@ -610,6 +619,36 @@ export function createBridgeService(deps: BridgeServiceDeps) {
         );
         if (!finished.affectedRows) return { accepted: false, error: 'Replay was already completed.' };
 
+        // Out-of-order guard: an older replay arriving late (e.g. an older passing build)
+        // must never overwrite a newer completed replay's safeguard status (such as protection_lost).
+        const newerCompleted = await db.queryOne<{ id: string }>(
+          `SELECT id FROM replays
+           WHERE challenge_id = ? AND repo_ref = ? AND path = 'normal'
+             AND result IN ('pass', 'miss', 'inconclusive')
+             AND (created_at > ? OR (created_at = ? AND id > ?))
+           LIMIT 1`,
+          [replay.challenge_id, replay.repo_ref, replay.created_at, replay.created_at, replay.id],
+        );
+        if (newerCompleted) {
+          await recordAudit(db, {
+            actorAccountId: null,
+            action: 'replay.stale_order_ignored',
+            entity: 'replay',
+            entityId: replay.id,
+            details: {
+              challengeId: replay.challenge_id,
+              newerReplayId: newerCompleted.id,
+              result: interp.result,
+            },
+          });
+          return {
+            accepted: true,
+            result: interp.result,
+            reason: interp.reason,
+            staleOrder: true,
+          };
+        }
+
         const checkedAtIso = new Date().toISOString();
         for (const sg of sgs) {
           // A passing replay proves only the safeguards actually selected by the normal build.
@@ -621,6 +660,7 @@ export function createBridgeService(deps: BridgeServiceDeps) {
               checkedAt: checkedAtIso,
               normalOutcome: interp.normalOutcome,
               directOutcome: interp.directOutcome,
+              missReason: interp.normalOutcome === 'miss' ? interp.reason : null,
               inconclusiveReason: interp.result === 'inconclusive' ? interp.reason : null,
             },
             selectionDiff: interp.selectionDiff,
