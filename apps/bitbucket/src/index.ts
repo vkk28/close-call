@@ -561,22 +561,42 @@ export async function onPush(event: Record<string, unknown>) {
   const push = (event['push'] ?? {}) as Record<string, unknown>;
   const changes = Array.isArray(push['changes'])
     ? (push['changes'] as Array<Record<string, unknown>>)
-    : [];
-  const target = changes[0]?.['new'] as Record<string, unknown> | undefined;
-  const ref = push['ref'] ?? target?.['name'];
-  if (ref !== cfg.mainBranch || (push['ref'] && !('mainbranch' in push)) || push['closed']) {
+    : Array.isArray(event['changes'])
+      ? (event['changes'] as Array<Record<string, unknown>>)
+      : [];
+  const firstChange = changes[0];
+  const target = firstChange?.['new'] as Record<string, unknown> | undefined;
+  const rawRef = String(push['ref'] ?? target?.['name'] ?? '');
+  const ref = rawRef.replace(/^refs\/heads\//, '');
+  const isClosed = Boolean(push['closed'] || firstChange?.['closed']);
+  const explicitNonMain = push['mainbranch'] === false;
+  console.info(
+    JSON.stringify({
+      event: 'close_call.onPush.received',
+      repo: repoRef,
+      eventKeys: Object.keys(event),
+      pushKeys: Object.keys(push),
+      ref,
+      expectedBranch: cfg.mainBranch,
+      isClosed,
+      explicitNonMain,
+    }),
+  );
+  if (ref !== cfg.mainBranch || explicitNonMain || isClosed) {
     return { ok: true };
   }
   const latestCommit = String(
-    push['after'] ?? ((changes[0]?.['new'] as Record<string, unknown> | undefined)?.['target'] as
-      | Record<string, unknown>
-      | undefined)?.['hash'] ?? '',
+    push['after'] ??
+      ((firstChange?.['new'] as Record<string, unknown> | undefined)?.['target'] as
+        | Record<string, unknown>
+        | undefined)?.['hash'] ??
+      '',
   );
   if (!latestCommit) return { ok: true };
 
   const prevCommit = String(
     push['before'] ??
-      ((changes[0]?.['old'] as Record<string, unknown> | undefined)?.['target'] as
+      ((firstChange?.['old'] as Record<string, unknown> | undefined)?.['target'] as
         | Record<string, unknown>
         | undefined)?.['hash'] ??
       '',

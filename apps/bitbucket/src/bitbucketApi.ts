@@ -130,8 +130,27 @@ export async function triggerReplayPipeline(params: {
         ],
       }),
     });
-  if (!res.ok) return { pipelineUuid: null };
+  if (!res.ok) {
+    console.warn(
+      JSON.stringify({
+        event: 'close_call.triggerReplayPipeline.failed',
+        status: res.status,
+        branch: params.branch,
+        challengeId: params.challengeId,
+      }),
+    );
+    return { pipelineUuid: null };
+  }
   const data = (await res.json()) as { uuid?: string };
+  console.info(
+    JSON.stringify({
+      event: 'close_call.triggerReplayPipeline.ok',
+      branch: params.branch,
+      challengeId: params.challengeId,
+      runId: params.runId,
+      pipelineUuid: data.uuid ? String(data.uuid) : null,
+    }),
+  );
   return { pipelineUuid: data.uuid ? String(data.uuid) : null };
 }
 
