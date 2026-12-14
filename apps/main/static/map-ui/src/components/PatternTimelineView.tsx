@@ -8,10 +8,11 @@ interface Props {
   projectId: string;
   faultVectorId: string | null;
   windowDays: number;
+  overrideData?: PatternTimelineResponse | null;
 }
 
-export function PatternTimelineView({ projectId, faultVectorId, windowDays }: Props) {
-  const [expanded, setExpanded] = useState(false);
+export function PatternTimelineView({ projectId, faultVectorId, windowDays, overrideData }: Props) {
+  const [expanded, setExpanded] = useState(Boolean(overrideData));
   const [stepIndex, setStepIndex] = useState<number | null>(null);
   const [compareMode, setCompareMode] = useState(false);
 
@@ -24,8 +25,8 @@ export function PatternTimelineView({ projectId, faultVectorId, windowDays }: Pr
       }),
     [projectId, faultVectorId, windowDays],
   );
-  const timeline = useRequest(expanded ? loadTimeline : null);
-  const data = timeline.data;
+  const timeline = useRequest(expanded && !overrideData ? loadTimeline : null);
+  const data = overrideData ?? timeline.data;
   const events = data?.events ?? [];
   const activeIdx =
     events.length === 0

@@ -697,4 +697,96 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
     await click('Repair');
     expect(bridge.invoke).toHaveBeenCalledWith('getHole', { holeId: hole.id });
   });
+
+  it('supports the full read-only example workspace from a blank project with zero backend mutations or live calls across all tabs and rapid mode switches', async () => {
+    const emptyMap: MapModel = {
+      ...map,
+      totals: {
+        recordedCloseCalls: 0,
+        escapes: 0,
+        savesByKind: { automated: 0, ai: 0, human: 0, operational: 0 },
+        openHoles: 0,
+        holesByLabel: { patched: 0, demonstrated: 0, observed: 0 },
+        aiBlindSpots: 0,
+        agentAuthoredCount: 0,
+        catchConcentration: null,
+        incidentsWithForeshadowing: 0,
+      },
+      protectionLostCards: [],
+      cells: [],
+      lanes: [],
+      viewerInTeam: false,
+      hasDemoData: false,
+    };
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === 'getDefenseMap') return emptyMap;
+      throw new Error(`Unexpected live call: ${name}`);
+    });
+
+    await mount();
+    // All 3 onboarding choices appear on an empty project
+    expect(text(tree.root)).toContain('Try a challenge');
+    expect(text(tree.root)).toContain('Explore a complete example');
+    expect(text(tree.root)).toContain('Connect your organization');
+
+    // Clear initial getDefenseMap call; everything from here until exit MUST make ZERO backend calls!
+    bridge.invoke.mockClear();
+    bridge.realtime.subscribeGlobal.mockClear();
+
+    await click('Explore a complete example');
+    expect(text(tree.root)).toContain('Read-only example workspace');
+    expect(text(tree.root)).toContain('EXAMPLE-BILL');
+    expect(text(tree.root)).toContain('Exit example workspace');
+
+    // Defense Map -> Table -> Protection effectiveness -> Compare runs (5-stage replay + Claim Card + Loss investigation)
+    await click('Table view');
+    expect(text(tree.root)).toContain('Retry idempotency');
+    await click('Protection effectiveness');
+    expect(text(tree.root)).toContain('What happened to the lessons we learned?');
+    expect(text(tree.root)).toContain('inventory-service');
+
+    await click('Compare runs');
+    expect(text(tree.root)).toContain('Current state: lost');
+    expect(text(tree.root)).toContain('Behavioral rule');
+    expect(text(tree.root)).toContain('Weakened assertion');
+    expect(text(tree.root)).toContain('After repair');
+    expect(text(tree.root)).toContain('Read-only example: Recording owner confirmations');
+
+    // Callbacks (Refunds exception & contrast pair, zero mutation buttons)
+    await click('Callbacks');
+    expect(text(tree.root)).toContain('Partial Capture & Split Settlement');
+    expect(text(tree.root)).toContain('conflicts');
+    expect(text(tree.root)).not.toContain('Assess our exposure');
+
+    // Dependencies & drift (Team verification matrix + Decision drift, zero mutation buttons)
+    await click('Dependencies & drift');
+    expect(text(tree.root)).toContain('SAMPLE-219');
+    expect(text(tree.root)).toContain('Billing (sample)');
+    expect(text(tree.root)).toContain('Refunds (sample)');
+    expect(text(tree.root)).toContain('Checkout (sample)');
+    expect(text(tree.root)).toContain('Confluence decision drift');
+    expect(text(tree.root)).not.toContain('Record verification');
+
+    // Quick start & privacy
+    await click('Quick start & privacy');
+    expect(text(tree.root)).toContain('What Close Call knows');
+    expect(text(tree.root)).toContain('Read-only example workspace: viewing isolated sample fixtures only');
+
+    // Zero backend calls & zero realtime subscriptions across the ENTIRE read-only journey!
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(bridge.realtime.subscribeGlobal).not.toHaveBeenCalled();
+
+    // Exit example workspace returns cleanly to the empty live project (no sample counts leaked)
+    await click('Exit example workspace');
+    expect(text(tree.root)).not.toContain('EXAMPLE-BILL');
+    expect(text(tree.root)).toContain('Welcome to Close Call');
+
+    // Rapid re-enter & exit stability check
+    bridge.invoke.mockClear();
+    await click('Explore a complete example');
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(text(tree.root)).toContain('Read-only example workspace');
+    await click('Exit example workspace');
+    expect(text(tree.root)).toContain('Welcome to Close Call');
+  });
 });

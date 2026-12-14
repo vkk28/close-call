@@ -11,6 +11,12 @@ import { RetryNotice, ScrollTable } from './Feedback.js';
 
 interface Props {
   projectId: string;
+  readOnlySample?: boolean;
+  sampleData?: {
+    deps: DependencyIntelligenceResponse;
+    matrix: CrossTeamVerificationMatrix | null;
+    drift: DecisionDriftEvent[];
+  } | null;
 }
 
 function outcomeClass(outcome: VerificationOutcome): string {
@@ -20,7 +26,7 @@ function outcomeClass(outcome: VerificationOutcome): string {
   return 'cc-lozenge';
 }
 
-export function IntelligenceView({ projectId }: Props) {
+export function IntelligenceView({ projectId, readOnlySample = false, sampleData = null }: Props) {
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -44,18 +50,29 @@ export function IntelligenceView({ projectId }: Props) {
     [projectId],
   );
 
-  const deps = useRequest(loadDeps);
-  const matrix = useRequest(loadMatrix);
-  const drift = useRequest(loadDrift);
+  const depsReq = useRequest(!readOnlySample ? loadDeps : null);
+  const matrixReq = useRequest(!readOnlySample ? loadMatrix : null);
+  const driftReq = useRequest(!readOnlySample ? loadDrift : null);
+
+  const deps = readOnlySample
+    ? { loading: false, failed: false, data: sampleData?.deps ?? null, retry: () => undefined }
+    : depsReq;
+  const matrix = readOnlySample
+    ? { loading: false, failed: false, data: sampleData?.matrix ?? null, retry: () => undefined }
+    : matrixReq;
+  const drift = readOnlySample
+    ? { loading: false, failed: false, data: sampleData?.drift ?? null, retry: () => undefined }
+    : driftReq;
 
   const refreshAll = () => {
-    deps.retry();
-    matrix.retry();
-    drift.retry();
+    if (readOnlySample) return;
+    depsReq.retry();
+    matrixReq.retry();
+    driftReq.retry();
   };
 
   const handleRecordVerification = async () => {
-    if (!matrix.data || busy) return;
+    if (readOnlySample || !matrix.data || busy) return;
     setBusy(true);
     setErrMsg(null);
     setStatusMsg(null);
@@ -85,7 +102,7 @@ export function IntelligenceView({ projectId }: Props) {
     driftId: string,
     action: 'confirm_editorial' | 'approve_revision',
   ) => {
-    if (busy) return;
+    if (readOnlySample || busy) return;
     setBusy(true);
     setErrMsg(null);
     setStatusMsg(null);
@@ -119,9 +136,13 @@ export function IntelligenceView({ projectId }: Props) {
             Affected open work, cross-team executable verification, and Confluence decision drift.
           </span>
         </div>
-        <button type="button" className="cc-btn" disabled={busy} onClick={refreshAll}>
-          Refresh intelligence
-        </button>
+        {!readOnlySample ? (
+          <button type="button" className="cc-btn" disabled={busy} onClick={refreshAll}>
+            Refresh intelligence
+          </button>
+        ) : (
+          <span className="cc-lozenge cc-lozenge-info">Read-only sample</span>
+        )}
       </div>
 
       {errMsg ? (
@@ -336,49 +357,56 @@ export function IntelligenceView({ projectId }: Props) {
               </tbody>
             </ScrollTable>
 
-            <div className="cc-row" style={{ marginTop: 8 }}>
-              <label htmlFor="cc-tv-ex" className="cc-muted">
-                Record {projectId} verification:
-              </label>
-              <select
-                id="cc-tv-ex"
-                className="cc-select"
-                value={verExampleIdx}
-                onChange={(e) => setVerExampleIdx(Number(e.target.value))}
-              >
-                {matrix.data.rows.map((r) => (
-                  <option key={r.exampleIndex} value={r.exampleIndex}>
-                    {r.exampleLabel}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Verification outcome"
-                className="cc-select"
-                value={verOutcome}
-                onChange={(e) => setVerOutcome(e.target.value as VerificationOutcome)}
-              >
-                <option value="passed">Passed</option>
-                <option value="failed">Failed</option>
-                <option value="inconclusive">Inconclusive</option>
-              </select>
-              <label className="cc-checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={verShare}
-                  onChange={(e) => setVerShare(e.target.checked)}
-                />
-                <span>Approve deidentified cross-team sharing</span>
-              </label>
-              <button
-                type="button"
-                className="cc-btn cc-btn-primary"
-                disabled={busy}
-                onClick={() => void handleRecordVerification()}
-              >
-                Record verification
-              </button>
-            </div>
+            {readOnlySample ? (
+              <div className="cc-banner" style={{ marginTop: 8 }}>
+                <strong>Read-only example:</strong> Recording new team verification rows requires a
+                connected Jira project and team permissions.
+              </div>
+            ) : (
+              <div className="cc-row" style={{ marginTop: 8 }}>
+                <label htmlFor="cc-tv-ex" className="cc-muted">
+                  Record {projectId} verification:
+                </label>
+                <select
+                  id="cc-tv-ex"
+                  className="cc-select"
+                  value={verExampleIdx}
+                  onChange={(e) => setVerExampleIdx(Number(e.target.value))}
+                >
+                  {matrix.data.rows.map((r) => (
+                    <option key={r.exampleIndex} value={r.exampleIndex}>
+                      {r.exampleLabel}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Verification outcome"
+                  className="cc-select"
+                  value={verOutcome}
+                  onChange={(e) => setVerOutcome(e.target.value as VerificationOutcome)}
+                >
+                  <option value="passed">Passed</option>
+                  <option value="failed">Failed</option>
+                  <option value="inconclusive">Inconclusive</option>
+                </select>
+                <label className="cc-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={verShare}
+                    onChange={(e) => setVerShare(e.target.checked)}
+                  />
+                  <span>Approve deidentified cross-team sharing</span>
+                </label>
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-primary"
+                  disabled={busy}
+                  onClick={() => void handleRecordVerification()}
+                >
+                  Record verification
+                </button>
+              </div>
+            )}
           </>
         ) : (
           <p className="cc-muted">No shared active behavioral challenge found for this project yet.</p>
@@ -425,24 +453,31 @@ export function IntelligenceView({ projectId }: Props) {
               </div>
               <p style={{ margin: '4px 0 8px' }}>{ev.proposedSummary}</p>
               {ev.status === 'pending_review' ? (
-                <div className="cc-row">
-                  <button
-                    type="button"
-                    className="cc-btn"
-                    disabled={busy}
-                    onClick={() => void handleReviewDrift(ev.id, 'confirm_editorial')}
-                  >
-                    Editorial / spelling only (keep evidence)
-                  </button>
-                  <button
-                    type="button"
-                    className="cc-btn cc-btn-primary"
-                    disabled={busy}
-                    onClick={() => void handleReviewDrift(ev.id, 'approve_revision')}
-                  >
-                    Approve revised challenge &amp; revalidate
-                  </button>
-                </div>
+                readOnlySample ? (
+                  <p className="cc-muted">
+                    Read-only example: reviewing Confluence decision drift requires a live
+                    Confluence page and team permissions.
+                  </p>
+                ) : (
+                  <div className="cc-row">
+                    <button
+                      type="button"
+                      className="cc-btn"
+                      disabled={busy}
+                      onClick={() => void handleReviewDrift(ev.id, 'confirm_editorial')}
+                    >
+                      Editorial / spelling only (keep evidence)
+                    </button>
+                    <button
+                      type="button"
+                      className="cc-btn cc-btn-primary"
+                      disabled={busy}
+                      onClick={() => void handleReviewDrift(ev.id, 'approve_revision')}
+                    >
+                      Approve revised challenge &amp; revalidate
+                    </button>
+                  </div>
+                )
               ) : null}
             </div>
           ))

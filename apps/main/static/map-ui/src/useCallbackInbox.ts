@@ -5,7 +5,7 @@ import { invokeResolver } from './bridge.js';
 
 type ActiveCheck = StartExposureCheckResponse & { recipientId: string };
 
-export function useCallbackInbox(projectId: string) {
+export function useCallbackInbox(projectId: string, enabled = true) {
   const [inbox, setInbox] = useState<CallbackInboxResponse | null>(null);
   const [failed, setFailed] = useState(false);
   const [active, setActive] = useState<ActiveCheck | null>(null);
@@ -42,17 +42,20 @@ export function useCallbackInbox(projectId: string) {
   }, [projectId]);
 
   useEffect(() => {
+    if (!enabled) return;
     void refresh();
     return () => {
       request.current++;
     };
-  }, [refresh]);
+  }, [refresh, enabled]);
 
   const running = Boolean(
-    active ||
-    inbox?.callbacks.some(
-      (item) => item.exposureCheck?.status === 'queued' || item.exposureCheck?.status === 'running',
-    ),
+    enabled &&
+      (active ||
+        inbox?.callbacks.some(
+          (item) =>
+            item.exposureCheck?.status === 'queued' || item.exposureCheck?.status === 'running',
+        )),
   );
 
   // Poll only the inbox. A slow response must not start an overlapping poll.

@@ -4,6 +4,7 @@ import { useRequest } from '../useRequest.js';
 import { useCallbackInbox } from '../useCallbackInbox.js';
 import { RetryNotice, ScrollTable } from './Feedback.js';
 import type {
+  CallbackInboxResponse,
   CallbackItem,
   CallbackResponse,
   ContrastPair,
@@ -17,6 +18,12 @@ type SharedPair = Pick<
 
 interface Props {
   projectId: string;
+  readOnlySample?: boolean;
+  sampleData?: {
+    inbox: CallbackInboxResponse;
+    drafts: CallbackItem[];
+    pendingPairs: SharedPair[];
+  } | null;
 }
 
 function PairExamples({ pair }: { pair: SharedPair }) {
@@ -32,21 +39,31 @@ function PairExamples({ pair }: { pair: SharedPair }) {
   );
 }
 
-export function CallbacksView({ projectId }: Props) {
-  const { inbox, failed, refresh, runningRecipientId, setActive, timedOut } =
-    useCallbackInbox(projectId);
-  const drafts = useRequest(
-    useCallback(
-      () => invokeResolver<CallbackItem[]>('getCallbackDrafts', { projectId }),
-      [projectId],
-    ),
+export function CallbacksView({ projectId, readOnlySample = false, sampleData = null }: Props) {
+  const liveInbox = useCallbackInbox(projectId, !readOnlySample);
+  const loadDrafts = useCallback(
+    () => invokeResolver<CallbackItem[]>('getCallbackDrafts', { projectId }),
+    [projectId],
   );
-  const pending = useRequest(
-    useCallback(
-      () => invokeResolver<SharedPair[]>('getPendingContrastPairs', { projectId }),
-      [projectId],
-    ),
+  const loadPending = useCallback(
+    () => invokeResolver<SharedPair[]>('getPendingContrastPairs', { projectId }),
+    [projectId],
   );
+  const draftsReq = useRequest(!readOnlySample ? loadDrafts : null);
+  const pendingReq = useRequest(!readOnlySample ? loadPending : null);
+
+  const inbox = readOnlySample ? (sampleData?.inbox ?? null) : liveInbox.inbox;
+  const failed = readOnlySample ? false : liveInbox.failed;
+  const runningRecipientId = readOnlySample ? undefined : liveInbox.runningRecipientId;
+  const timedOut = readOnlySample ? false : liveInbox.timedOut;
+  const refresh = readOnlySample ? async () => undefined : liveInbox.refresh;
+  const setActive = readOnlySample ? () => undefined : liveInbox.setActive;
+  const drafts = readOnlySample
+    ? { loading: false, failed: false, data: sampleData?.drafts ?? [], retry: () => undefined }
+    : draftsReq;
+  const pending = readOnlySample
+    ? { loading: false, failed: false, data: sampleData?.pendingPairs ?? [], retry: () => undefined }
+    : pendingReq;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
@@ -58,7 +75,7 @@ export function CallbacksView({ projectId }: Props) {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const submit = async (action: () => Promise<void>, message: string) => {
-    if (submitting.current) return;
+    if (readOnlySample || submitting.current) return;
     submitting.current = true;
     setBusy(true);
     setStatusMessage(null);
@@ -136,9 +153,13 @@ export function CallbacksView({ projectId }: Props) {
     <div>
       <div className="cc-toolbar">
         <h2 className="cc-section-title">Callbacks for {projectId}</h2>
-        <button type="button" className="cc-btn" disabled={busy} onClick={reload}>
-          Refresh callbacks
-        </button>
+        {!readOnlySample ? (
+          <button type="button" className="cc-btn" disabled={busy} onClick={reload}>
+            Refresh callbacks
+          </button>
+        ) : (
+          <span className="cc-lozenge cc-lozenge-info">Read-only sample</span>
+        )}
       </div>
       {error ? (
         <div role="alert" className="cc-banner cc-banner-danger">
@@ -165,18 +186,25 @@ export function CallbacksView({ projectId }: Props) {
             </h3>
             <p>Accepting updates your source challenge. Review the shared examples first.</p>
             <PairExamples pair={pair} />
-            <div className="cc-row">
-              <button
-                type="button"
-                className="cc-btn cc-btn-primary"
-                onClick={() => reviewPair(pair.id, true)}
-              >
-                Accept on source work item
-              </button>
-              <button type="button" className="cc-btn" onClick={() => reviewPair(pair.id, false)}>
-                Dispute
-              </button>
-            </div>
+            {readOnlySample ? (
+              <p className="cc-muted">
+                Read-only example: accepting or disputing a contrast pair requires project
+                administrator permissions on a connected live project.
+              </p>
+            ) : (
+              <div className="cc-row">
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-primary"
+                  onClick={() => reviewPair(pair.id, true)}
+                >
+                  Accept on source work item
+                </button>
+                <button type="button" className="cc-btn" onClick={() => reviewPair(pair.id, false)}>
+                  Dispute
+                </button>
+              </div>
+            )}
           </section>
         ))}
         {inbox?.graphFallbackNotice ? (
@@ -219,19 +247,27 @@ export function CallbacksView({ projectId }: Props) {
                     {cb.isDemo ? <span className="cc-lozenge">Demo data</span> : null}
                   </div>
                   <div className="cc-row">
-                    <button
-                      type="button"
-                      className="cc-btn cc-btn-primary"
-                      disabled={isRunning}
-                      onClick={() => handleCheck(recId)}
-                    >
-                      {isRunning ? 'Checking sources...' : 'Assess our exposure'}
-                    </button>
-                    {isRunning ? (
-                      <button type="button" className="cc-btn" onClick={() => void refresh()}>
-                        Refresh
-                      </button>
-                    ) : null}
+                    {readOnlySample ? (
+                      <span className="cc-muted">
+                        Live Confluence exposure assessment requires Forge LLM + Confluence access.
+                      </span>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="cc-btn cc-btn-primary"
+                          disabled={isRunning}
+                          onClick={() => handleCheck(recId)}
+                        >
+                          {isRunning ? 'Checking sources...' : 'Assess our exposure'}
+                        </button>
+                        {isRunning ? (
+                          <button type="button" className="cc-btn" onClick={() => void refresh()}>
+                            Refresh
+                          </button>
+                        ) : null}
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -360,27 +396,34 @@ export function CallbacksView({ projectId }: Props) {
                     )}
 
                     {/* Reassess fix inline control */}
-                    <div className="cc-row" style={{ marginBottom: 10 }}>
-                      <input
-                        type="text"
-                        className="cc-input"
-                        maxLength={600}
-                        aria-label="Reword proposed fix to reassess fit"
-                        placeholder="Reword proposed fix (e.g. one effect per distinct capture operation)"
-                        value={proposedFix}
-                        onChange={(e) =>
-                          setReassessText({ ...reassessText, [recId]: e.target.value })
-                        }
-                      />
-                      <button
-                        type="button"
-                        className="cc-btn"
-                        disabled={isRunning || !proposedFix.trim()}
-                        onClick={() => handleCheck(recId, proposedFix.trim())}
-                      >
-                        Reassess fix
-                      </button>
-                    </div>
+                    {readOnlySample ? (
+                      <p className="cc-muted" style={{ marginBottom: 10 }}>
+                        Read-only example: reassessing a reworded fix against live Confluence pages
+                        requires a connected site with Forge LLM enabled.
+                      </p>
+                    ) : (
+                      <div className="cc-row" style={{ marginBottom: 10 }}>
+                        <input
+                          type="text"
+                          className="cc-input"
+                          maxLength={600}
+                          aria-label="Reword proposed fix to reassess fit"
+                          placeholder="Reword proposed fix (e.g. one effect per distinct capture operation)"
+                          value={proposedFix}
+                          onChange={(e) =>
+                            setReassessText({ ...reassessText, [recId]: e.target.value })
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="cc-btn"
+                          disabled={isRunning || !proposedFix.trim()}
+                          onClick={() => handleCheck(recId, proposedFix.trim())}
+                        >
+                          Reassess fix
+                        </button>
+                      </div>
+                    )}
 
                     {check.gaps.length > 0 ? (
                       <div className="cc-muted" style={{ marginBottom: 8 }}>
@@ -398,44 +441,51 @@ export function CallbacksView({ projectId }: Props) {
                     marginTop: 10,
                   }}
                 >
-                  <div className="cc-row" style={{ marginBottom: 6 }}>
-                    <label htmlFor={`resp-${recId}`} className="cc-muted">
-                      Response:
-                    </label>
-                    <select
-                      id={`resp-${recId}`}
-                      className="cc-select"
-                      value={response}
-                      onChange={(e) =>
-                        setResponseChoice({
-                          ...responseChoice,
-                          [recId]: e.target.value as 'adopt' | 'adapt' | 'ask',
-                        })
-                      }
-                    >
-                      <option value="adopt">Adopt (lesson and fix)</option>
-                      <option value="adapt">Adapt (propose contrast pair)</option>
-                      <option value="ask">Ask (send open question back)</option>
-                    </select>
-                    <input
-                      type="text"
-                      className="cc-input"
-                      aria-label="Message to share with the source team"
-                      maxLength={1000}
-                      placeholder="Reply without names, links or private details"
-                      value={note}
-                      onChange={(e) =>
-                        setResponseNote({ ...responseNote, [recId]: e.target.value })
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="cc-btn"
-                      onClick={() => handleRespond(recId, response, note)}
-                    >
-                      Confirm & share back
-                    </button>
-                  </div>
+                  {readOnlySample ? (
+                    <p className="cc-muted" style={{ marginBottom: 6 }}>
+                      Read-only example: sharing team responses back to another team requires a
+                      connected live project and explicit approval.
+                    </p>
+                  ) : (
+                    <div className="cc-row" style={{ marginBottom: 6 }}>
+                      <label htmlFor={`resp-${recId}`} className="cc-muted">
+                        Response:
+                      </label>
+                      <select
+                        id={`resp-${recId}`}
+                        className="cc-select"
+                        value={response}
+                        onChange={(e) =>
+                          setResponseChoice({
+                            ...responseChoice,
+                            [recId]: e.target.value as 'adopt' | 'adapt' | 'ask',
+                          })
+                        }
+                      >
+                        <option value="adopt">Adopt (lesson and fix)</option>
+                        <option value="adapt">Adapt (propose contrast pair)</option>
+                        <option value="ask">Ask (send open question back)</option>
+                      </select>
+                      <input
+                        type="text"
+                        className="cc-input"
+                        aria-label="Message to share with the source team"
+                        maxLength={1000}
+                        placeholder="Reply without names, links or private details"
+                        value={note}
+                        onChange={(e) =>
+                          setResponseNote({ ...responseNote, [recId]: e.target.value })
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="cc-btn"
+                        onClick={() => handleRespond(recId, response, note)}
+                      >
+                        Confirm & share back
+                      </button>
+                    </div>
+                  )}
 
                   {/* Contrast pair lifecycle */}
                   {cb.contrastPair ? (

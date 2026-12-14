@@ -12,6 +12,26 @@ import { ProtectionEffectivenessView } from './components/ProtectionEffectivenes
 import { IntelligenceView } from './components/IntelligenceView.js';
 import { OnboardingAndPrivacyView, WelcomeHero } from './components/OnboardingAndPrivacyView.js';
 import { RetryNotice, ScrollTable } from './components/Feedback.js';
+import {
+  getSampleCell,
+  SAMPLE_CALLBACK_DRAFTS,
+  SAMPLE_CALLBACK_INBOX,
+  SAMPLE_DECISION_DRIFT,
+  SAMPLE_DEPENDENCY_INTELLIGENCE,
+  SAMPLE_EFFECTIVENESS,
+  SAMPLE_HOLE_INVENTORY_ID,
+  SAMPLE_HOLE_PAYMENT_ID,
+  SAMPLE_INVENTORY_HOLE,
+  SAMPLE_MAP_MODEL,
+  SAMPLE_PAYMENT_HOLE,
+  SAMPLE_PENDING_PAIRS,
+  SAMPLE_PRIVACY,
+  SAMPLE_READINESS,
+  SAMPLE_RECORDED_RUNS,
+  SAMPLE_TIMELINE,
+  SAMPLE_VERIFICATION_MATRIX,
+  SAMPLE_WORKSPACE_PROJECT_ID,
+} from './sampleWorkspace.js';
 
 const tabs = [
   ['map', 'Defense map'],
@@ -32,7 +52,11 @@ async function currentProject() {
 
 export function App() {
   const context = useRequest(currentProject);
-  const projectId = context.data;
+  const liveProjectId = context.data;
+  const [workspaceMode, setWorkspaceMode] = useState<'live' | 'sample'>('live');
+  const isSample = workspaceMode === 'sample';
+  const projectId = isSample ? SAMPLE_WORKSPACE_PROJECT_ID : liveProjectId;
+
   const [tab, setTab] = useState<ActiveTab>('map');
   const [viewMode, setViewMode] = useState<'svg' | 'table' | 'effectiveness'>('svg');
   const [windowDays, setWindowDays] = useState(90);
@@ -50,21 +74,43 @@ export function App() {
     void view.theme.enable().catch(() => undefined);
   }, []);
 
-  const getMap = useCallback(
-    () => invokeResolver<MapModel>('getDefenseMap', { projectId, windowDays }),
-    [projectId, windowDays],
-  );
-  const map = useRequest(projectId ? getMap : null);
-  const model = map.data;
+  const enterSampleWorkspace = () => {
+    setWorkspaceMode('sample');
+    setLiveSync(false);
+    setSelection(null);
+    setDetail(null);
+    setExcludeCatcherKey('');
+    setFocusedVectorId(null);
+    setViewMode('svg');
+    setTab('map');
+  };
 
-  // Optional Forge Realtime subscription (#1): wakes an authoritative Defense Map reload on CI safeguard updates.
+  const exitSampleWorkspace = () => {
+    setWorkspaceMode('live');
+    setSelection(null);
+    setDetail(null);
+    setExcludeCatcherKey('');
+    setFocusedVectorId(null);
+    setViewMode('svg');
+    setTab('map');
+  };
+
+  // STRICT DATA-ACCESS BOUNDARY: In read-only sample mode, ZERO Forge resolvers or Realtime subscriptions execute.
+  const getMap = useCallback(
+    () => invokeResolver<MapModel>('getDefenseMap', { projectId: liveProjectId, windowDays }),
+    [liveProjectId, windowDays],
+  );
+  const map = useRequest(!isSample && liveProjectId ? getMap : null);
+  const model = isSample ? SAMPLE_MAP_MODEL : map.data;
+
+  // Optional Forge Realtime subscription (#1): strictly disabled in read-only sample mode.
   useEffect(() => {
-    if (!liveSync || !projectId) return;
+    if (isSample || !liveSync || !liveProjectId) return;
     let disposed = false;
     let unsub: (() => Promise<void>) | null = null;
     void invokeResolver<{ channel: string; realtimeToken: string | null }>(
       'getProjectRealtimeToken',
-      { projectId },
+      { projectId: liveProjectId },
     )
       .then((sub) => {
         if (disposed || !sub.channel) return;
@@ -86,23 +132,35 @@ export function App() {
       disposed = true;
       if (unsub) void unsub().catch(() => undefined);
     };
-  }, [liveSync, projectId]);
+  }, [isSample, liveSync, liveProjectId]);
+
   const getCell = useCallback(
-    () => invokeResolver<GetCellResponse>('getCell', { projectId, windowDays, ...selection }),
-    [projectId, windowDays, selection],
+    () =>
+      invokeResolver<GetCellResponse>('getCell', {
+        projectId: liveProjectId,
+        windowDays,
+        ...selection,
+      }),
+    [liveProjectId, windowDays, selection],
   );
-  const cell = useRequest(model && selection ? getCell : null);
+  const cellReq = useRequest(!isSample && model && selection ? getCell : null);
+  const cellData = isSample
+    ? selection
+      ? getSampleCell(selection.layerId, selection.faultVectorId)
+      : null
+    : cellReq.data;
+
   const getExposure = useCallback(
     () =>
       invokeResolver<GetExcludePersonResponse>('getExcludePersonView', {
-        projectId,
+        projectId: liveProjectId,
         windowDays,
         catcherKey: excludeCatcherKey,
       }),
-    [projectId, windowDays, excludeCatcherKey],
+    [liveProjectId, windowDays, excludeCatcherKey],
   );
-  const exposure = useRequest(model?.viewerInTeam && excludeCatcherKey ? getExposure : null);
-  const excludeView = exposure.data;
+  const exposure = useRequest(!isSample && model?.viewerInTeam && excludeCatcherKey ? getExposure : null);
+  const excludeView = isSample ? null : exposure.data;
 
   const handleSelectCell = (
     layerId: string,
@@ -127,47 +185,94 @@ export function App() {
     setSelection(null);
     setExcludeCatcherKey('');
     setFocusedVectorId(null);
-    map.retry();
+    if (!isSample) map.retry();
   };
+
+  const sampleHoleForDetail =
+    detail?.holeId === SAMPLE_HOLE_INVENTORY_ID
+      ? SAMPLE_INVENTORY_HOLE
+      : detail?.holeId === SAMPLE_HOLE_PAYMENT_ID
+        ? SAMPLE_PAYMENT_HOLE
+        : detail?.holeId
+          ? SAMPLE_PAYMENT_HOLE
+          : null;
 
   return (
     <main className="cc-page">
+      {isSample ? (
+        <div
+          role="region"
+          aria-label="Read-only example workspace notice"
+          className="cc-banner"
+          style={{ marginBottom: 12 }}
+        >
+          <div className="cc-toolbar" style={{ marginBottom: 0 }}>
+            <div className="cc-row">
+              <span className="cc-lozenge cc-lozenge-info">Read-only example workspace</span>
+              <span>
+                Exploring isolated sample fixtures with zero project provisioning, SQL writes, LLM
+                calls, or external requests. Sample counts never appear in live reporting.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="cc-btn cc-btn-primary"
+              onClick={exitSampleWorkspace}
+            >
+              Exit example workspace
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <header className="cc-header">
         <div>
-          <h1 className="cc-title">Close Call{projectId ? ' — ' + projectId : ''}</h1>
+          <h1 className="cc-title">
+            Close Call{projectId ? ' — ' + projectId : ''}
+          </h1>
           <p className="cc-subtitle">
             Recorded near misses, defense holes, and whether today&apos;s build still catches them.
           </p>
         </div>
         {tab === 'map' && projectId ? (
           <div className="cc-row">
-            {model?.hasDemoData ? <span className="cc-lozenge">Demo data</span> : null}
-            <select
-              className="cc-select"
-              aria-label="Time window"
-              value={windowDays}
-              onChange={(e) => {
-                setWindowDays(Number(e.target.value));
-                setSelection(null);
-                setFocusedVectorId(null);
-                setExcludeCatcherKey('');
-              }}
-            >
-              <option value={30}>Last 30 days</option>
-              <option value={90}>Last 90 days</option>
-              <option value={180}>Last 180 days</option>
-            </select>
-            <button
-              type="button"
-              className={`cc-btn ${liveSync ? 'cc-btn-primary' : ''}`}
-              aria-pressed={liveSync}
-              onClick={() => setLiveSync((v) => !v)}
-            >
-              {liveSync ? 'Live updates on' : 'Follow live updates'}
-            </button>
-            <button type="button" className="cc-btn" disabled={map.loading} onClick={refreshMap}>
-              Refresh map
-            </button>
+            {model?.hasDemoData ? (
+              <span className="cc-lozenge">
+                {isSample ? 'Read-only sample' : 'Demo data'}
+              </span>
+            ) : null}
+            {!isSample ? (
+              <>
+                <select
+                  className="cc-select"
+                  aria-label="Time window"
+                  value={windowDays}
+                  onChange={(e) => {
+                    setWindowDays(Number(e.target.value));
+                    setSelection(null);
+                    setFocusedVectorId(null);
+                    setExcludeCatcherKey('');
+                  }}
+                >
+                  <option value={30}>Last 30 days</option>
+                  <option value={90}>Last 90 days</option>
+                  <option value={180}>Last 180 days</option>
+                </select>
+                <button
+                  type="button"
+                  className={`cc-btn ${liveSync ? 'cc-btn-primary' : ''}`}
+                  aria-pressed={liveSync}
+                  onClick={() => setLiveSync((v) => !v)}
+                >
+                  {liveSync ? 'Live updates on' : 'Follow live updates'}
+                </button>
+                <button type="button" className="cc-btn" disabled={map.loading} onClick={refreshMap}>
+                  Refresh map
+                </button>
+              </>
+            ) : (
+              <span className="cc-muted">90-day isolated snapshot (read-only)</span>
+            )}
           </div>
         ) : null}
       </header>
@@ -204,23 +309,35 @@ export function App() {
         ))}
       </nav>
 
-      {tab !== 'hole' && context.failed ? (
-        <RetryNotice retry={context.retry}>
-          Open Close Call from a Jira project to load its records. You can still try the sample
-          exercise.
-        </RetryNotice>
+      {!isSample && tab !== 'hole' && context.failed ? (
+        <>
+          <RetryNotice retry={context.retry}>
+            Open Close Call from a Jira project to load its records. You can still try a challenge
+            or explore the complete read-only example workspace below.
+          </RetryNotice>
+          <WelcomeHero
+            onTryChallenge={() => {
+              setDetail(null);
+              activateTab('hole');
+            }}
+            onExploreExample={enterSampleWorkspace}
+            onOpenReadiness={() => activateTab('readiness')}
+          />
+        </>
       ) : null}
-      {tab !== 'hole' && context.loading ? <p role="status">Loading project...</p> : null}
+      {!isSample && tab !== 'hole' && context.loading ? (
+        <p role="status">Loading project...</p>
+      ) : null}
 
       <div role="tabpanel" id="panel-map" aria-labelledby="tab-map" hidden={tab !== 'map'}>
         {tab === 'map' ? (
           <>
-            {map.loading ? (
+            {!isSample && map.loading ? (
               <p className="cc-muted" role="status">
                 Loading defense map...
               </p>
             ) : null}
-            {map.failed ? (
+            {!isSample && map.failed ? (
               <RetryNotice retry={map.retry}>
                 Could not load the defense map. Check project access.
               </RetryNotice>
@@ -234,7 +351,11 @@ export function App() {
                     <div className="cc-banner cc-banner-danger" style={{ marginBottom: 8 }}>
                       <div className="cc-row" style={{ marginBottom: 4 }}>
                         <strong>{card.headline}</strong>
-                        {card.isDemo ? <span className="cc-lozenge">Demo data</span> : null}
+                        {card.isDemo ? (
+                          <span className="cc-lozenge">
+                            {isSample ? 'Read-only sample' : 'Demo data'}
+                          </span>
+                        ) : null}
                       </div>
                       <div>
                         {card.selectionDiff.missing.length > 0 &&
@@ -376,6 +497,7 @@ export function App() {
                         setDetail(null);
                         activateTab('hole');
                       }}
+                      onExploreExample={enterSampleWorkspace}
                       onOpenReadiness={() => activateTab('readiness')}
                     />
                   ) : viewMode === 'svg' ? (
@@ -389,6 +511,7 @@ export function App() {
                     <ProtectionEffectivenessView
                       projectId={projectId ?? null}
                       windowDays={windowDays}
+                      overrideData={isSample ? SAMPLE_EFFECTIVENESS : null}
                       onOpenHole={openHole}
                     />
                   ) : (
@@ -445,12 +568,12 @@ export function App() {
                 </div>
 
                 {/* Cell drill-down panel */}
-                {cell.failed ? (
-                  <RetryNotice retry={cell.retry}>Could not load this cell.</RetryNotice>
+                {!isSample && cellReq.failed ? (
+                  <RetryNotice retry={cellReq.retry}>Could not load this cell.</RetryNotice>
                 ) : null}
                 <CellDrillDown
-                  cell={cell.data}
-                  loading={cell.loading}
+                  cell={cellData}
+                  loading={!isSample && cellReq.loading}
                   onClose={() => {
                     setSelection(null);
                     lastCell.current?.focus();
@@ -464,11 +587,12 @@ export function App() {
                     projectId={projectId}
                     faultVectorId={focusedVectorId}
                     windowDays={windowDays}
+                    overrideData={isSample ? SAMPLE_TIMELINE : null}
                   />
                 ) : null}
 
                 {/* Team-only Exclude this person view */}
-                {model.viewerInTeam && model.catchersForExcludeView.length > 0 ? (
+                {!isSample && model.viewerInTeam && model.catchersForExcludeView.length > 0 ? (
                   <div className="cc-panel">
                     <div className="cc-toolbar" style={{ marginBottom: 8 }}>
                       <div>
@@ -535,10 +659,13 @@ export function App() {
       <div role="tabpanel" id="panel-hole" aria-labelledby="tab-hole" hidden={tab !== 'hole'}>
         {tab === 'hole' ? (
           <HoleDetailView
-            holeId={detail?.holeId ?? null}
+            holeId={detail?.holeId ?? (isSample ? SAMPLE_HOLE_PAYMENT_ID : null)}
             section={detail?.section ?? 'detail'}
             onBack={() => activateTab('map')}
             onEvidenceChange={refreshMap}
+            readOnlySample={isSample}
+            sampleHole={isSample ? (sampleHoleForDetail ?? SAMPLE_PAYMENT_HOLE) : null}
+            sampleRuns={isSample ? SAMPLE_RECORDED_RUNS : null}
           />
         ) : null}
       </div>
@@ -548,7 +675,21 @@ export function App() {
         aria-labelledby="tab-callbacks"
         hidden={tab !== 'callbacks'}
       >
-        {tab === 'callbacks' && projectId ? <CallbacksView projectId={projectId} /> : null}
+        {tab === 'callbacks' && projectId ? (
+          <CallbacksView
+            projectId={isSample ? 'EXAMPLE-REFUNDS' : projectId}
+            readOnlySample={isSample}
+            sampleData={
+              isSample
+                ? {
+                    inbox: SAMPLE_CALLBACK_INBOX,
+                    drafts: SAMPLE_CALLBACK_DRAFTS,
+                    pendingPairs: SAMPLE_PENDING_PAIRS,
+                  }
+                : null
+            }
+          />
+        ) : null}
       </div>
       <div
         role="tabpanel"
@@ -556,7 +697,21 @@ export function App() {
         aria-labelledby="tab-intelligence"
         hidden={tab !== 'intelligence'}
       >
-        {tab === 'intelligence' && projectId ? <IntelligenceView projectId={projectId} /> : null}
+        {tab === 'intelligence' && projectId ? (
+          <IntelligenceView
+            projectId={projectId}
+            readOnlySample={isSample}
+            sampleData={
+              isSample
+                ? {
+                    deps: SAMPLE_DEPENDENCY_INTELLIGENCE,
+                    matrix: SAMPLE_VERIFICATION_MATRIX,
+                    drift: SAMPLE_DECISION_DRIFT,
+                  }
+                : null
+            }
+          />
+        ) : null}
       </div>
       <div
         role="tabpanel"
@@ -567,11 +722,24 @@ export function App() {
         {tab === 'readiness' ? (
           <OnboardingAndPrivacyView
             projectId={projectId ?? null}
+            readOnlySample={isSample}
+            sampleData={
+              isSample
+                ? {
+                    readiness: SAMPLE_READINESS,
+                    privacy: SAMPLE_PRIVACY,
+                  }
+                : null
+            }
             onTryChallenge={() => {
               setDetail(null);
               activateTab('hole');
             }}
-            onExploreMap={() => activateTab('map')}
+            onExploreExample={enterSampleWorkspace}
+            onExploreMap={() => {
+              if (isSample) exitSampleWorkspace();
+              else activateTab('map');
+            }}
           />
         ) : null}
       </div>

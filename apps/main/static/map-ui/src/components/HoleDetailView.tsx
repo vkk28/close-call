@@ -16,6 +16,9 @@ interface Props {
   section: HoleSection;
   onBack: () => void;
   onEvidenceChange: () => void;
+  readOnlySample?: boolean;
+  sampleHole?: HoleDetail | null;
+  sampleRuns?: RecordedRunsResponse | null;
 }
 
 const TOKEN_CHOICES = ['A', 'B', 'C'] as const;
@@ -119,19 +122,27 @@ function CurrentProtection({ hole, section }: { hole: HoleDetail; section: HoleS
   );
 }
 
-export function HoleDetailView({ holeId, section, onBack, onEvidenceChange }: Props) {
+export function HoleDetailView({
+  holeId,
+  section,
+  onBack,
+  onEvidenceChange,
+  readOnlySample = false,
+  sampleHole = null,
+  sampleRuns = null,
+}: Props) {
   const loadHole = useCallback(
     () => invokeResolver<HoleDetail | null>('getHole', { holeId }),
     [holeId],
   );
-  const detail = useRequest(holeId ? loadHole : null);
-  const hole = detail.data;
+  const detail = useRequest(!readOnlySample && holeId ? loadHole : null);
+  const hole = readOnlySample ? sampleHole : detail.data;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [confirmMsg, setConfirmMsg] = useState<string | null>(null);
 
   const confirm = async (action: string, payload: Record<string, string>, message: string) => {
-    if (busy) return;
+    if (readOnlySample || busy) return;
     setBusy(true);
     setConfirmMsg(null);
     setError(false);
@@ -190,7 +201,12 @@ export function HoleDetailView({ holeId, section, onBack, onEvidenceChange }: Pr
       {hole ? <CurrentProtection hole={hole} section={section} /> : null}
       {hole?.claimCard ? <ProtectionClaimCardView card={hole.claimCard} /> : null}
       {hole && (section === 'compare' || section === 'replay') ? (
-        <ReplayHistory hole={hole} onRepairCreated={onEvidenceChange} />
+        <ReplayHistory
+          hole={hole}
+          onRepairCreated={onEvidenceChange}
+          readOnlySample={readOnlySample}
+          sampleRuns={sampleRuns}
+        />
       ) : null}
       {hole ? (
         <div className="cc-panel">
@@ -210,24 +226,31 @@ export function HoleDetailView({ holeId, section, onBack, onEvidenceChange }: Pr
             </span>
           </div>
 
-          <div className="cc-row" style={{ marginBottom: 12 }}>
-            <button
-              type="button"
-              className="cc-btn"
-              disabled={busy || Boolean(hole.patchedAt)}
-              onClick={() => handleOwnerConfirm('patched')}
-            >
-              Owner-confirm Patched
-            </button>
-            <button
-              type="button"
-              className="cc-btn"
-              disabled={busy || Boolean(hole.observedAt)}
-              onClick={() => handleOwnerConfirm('observed')}
-            >
-              Owner-confirm Observed
-            </button>
-          </div>
+          {readOnlySample ? (
+            <div className="cc-banner" style={{ marginBottom: 12 }}>
+              <strong>Read-only example:</strong> Recording owner confirmations or confirming live
+              fire drills requires a connected Jira project and team permissions.
+            </div>
+          ) : (
+            <div className="cc-row" style={{ marginBottom: 12 }}>
+              <button
+                type="button"
+                className="cc-btn"
+                disabled={busy || Boolean(hole.patchedAt)}
+                onClick={() => handleOwnerConfirm('patched')}
+              >
+                Owner-confirm Patched
+              </button>
+              <button
+                type="button"
+                className="cc-btn"
+                disabled={busy || Boolean(hole.observedAt)}
+                onClick={() => handleOwnerConfirm('observed')}
+              >
+                Owner-confirm Observed
+              </button>
+            </div>
+          )}
 
           {/* Evidence label definitions (docs/ui/copy.md) */}
           <div className="cc-banner" style={{ marginBottom: 12 }}>
@@ -350,7 +373,12 @@ export function HoleDetailView({ holeId, section, onBack, onEvidenceChange }: Pr
       <SampleExercise />
       <CounterexamplePlayground />
       {hole && section !== 'compare' && section !== 'replay' ? (
-        <ReplayHistory hole={hole} onRepairCreated={onEvidenceChange} />
+        <ReplayHistory
+          hole={hole}
+          onRepairCreated={onEvidenceChange}
+          readOnlySample={readOnlySample}
+          sampleRuns={sampleRuns}
+        />
       ) : null}
     </div>
   );
@@ -485,21 +513,25 @@ function SampleExercise() {
 function ReplayHistory({
   hole,
   onRepairCreated,
+  readOnlySample = false,
+  sampleRuns = null,
 }: {
   hole: HoleDetail;
   onRepairCreated?: () => void;
+  readOnlySample?: boolean;
+  sampleRuns?: RecordedRunsResponse | null;
 }) {
   const holeId = hole.id;
   const loadRuns = useCallback(
     () => invokeResolver<RecordedRunsResponse>('getRecordedRuns', { holeId }),
     [holeId],
   );
-  const history = useRequest(loadRuns);
-  if (history.loading) return <p role="status">Loading recorded runs...</p>;
-  if (history.failed) {
+  const history = useRequest(!readOnlySample ? loadRuns : null);
+  if (!readOnlySample && history.loading) return <p role="status">Loading recorded runs...</p>;
+  if (!readOnlySample && history.failed) {
     return <RetryNotice retry={history.retry}>Could not load replay history.</RetryNotice>;
   }
-  const runs = history.data?.runs ?? [];
+  const runs = (readOnlySample ? sampleRuns?.runs : history.data?.runs) ?? [];
   if (!runs.length) return <p className="cc-muted">No recorded runs for this challenge.</p>;
   const moved = runs.find((run) => run.stage === 'moved');
   const direct = runs.find((run) => run.stage === 'direct');
