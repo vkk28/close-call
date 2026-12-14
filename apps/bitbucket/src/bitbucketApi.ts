@@ -302,6 +302,62 @@ export async function fetchRecentPipelines(
   }
 }
 
+export interface StepJunitSummary {
+  testsSelected: string[];
+  failedTests: string[];
+  patchDidNotApply: boolean;
+}
+
+/**
+ * Parses the compact, source-free `CLOSE_CALL_JUNIT_SUMMARY={...}` line emitted by
+ * `close-call-replay` / JUnit pipeline steps via `read:pipeline:bitbucket`.
+ * Bitbucket Cloud's `test_reports/test_cases` API omits passed test cases, so this
+ * structured summary supplies full selected-test parity without storing logs or code.
+ */
+export async function fetchStepJunitSummary(
+  workspace: string,
+  repoSlug: string,
+  pipelineUuid: string,
+  stepUuid: string,
+): Promise<StepJunitSummary | null> {
+  try {
+    const res = await api
+      .asApp()
+      .requestBitbucket(
+        route`/2.0/repositories/${workspace}/${repoSlug}/pipelines/${pipelineUuid}/steps/${stepUuid}/log`,
+        { signal: AbortSignal.timeout(5000) },
+      );
+    if (!res.ok || typeof res.text !== 'function') return null;
+    const text = await res.text();
+    let lastJson: string | null = null;
+    for (const rawLine of text.split(/\r?\n/)) {
+      const idx = rawLine.indexOf('CLOSE_CALL_JUNIT_SUMMARY=');
+      if (idx !== -1) {
+        lastJson = rawLine.slice(idx + 'CLOSE_CALL_JUNIT_SUMMARY='.length).trim();
+      }
+    }
+    if (!lastJson) return null;
+    const parsed = JSON.parse(lastJson) as Record<string, unknown>;
+    if (!Array.isArray(parsed['testsSelected']) || !Array.isArray(parsed['failedTests'])) {
+      return null;
+    }
+    const testsSelected = parsed['testsSelected'].filter(
+      (x): x is string => typeof x === 'string' && x.trim().length > 0 && x.length <= 300,
+    );
+    const failedTests = parsed['failedTests'].filter(
+      (x): x is string => typeof x === 'string' && x.trim().length > 0 && x.length <= 300,
+    );
+    if (testsSelected.length > 500 || failedTests.length > 500) return null;
+    return {
+      testsSelected,
+      failedTests,
+      patchDidNotApply: Boolean(parsed['patchDidNotApply']),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchLatestMainPipeline(
   workspace: string,
   repoSlug: string,

@@ -10,6 +10,21 @@ pipelines:
           - pip install pytest
           - mkdir -p test-results
           - python -m pytest --junit-xml=test-results/junit.xml
+          - |
+            python - <<'PY'
+            import json, os, xml.etree.ElementTree as ET
+            sel, fail = [], []
+            if os.path.exists("test-results/junit.xml"):
+                for tc in ET.parse("test-results/junit.xml").getroot().iter("testcase"):
+                    cn = (tc.attrib.get("classname") or "").strip()
+                    nm = (tc.attrib.get("name") or "").strip()
+                    tid = f"{cn}::{nm}" if cn else nm
+                    if tid:
+                        sel.append(tid)
+                        if tc.find("failure") is not None or tc.find("error") is not None:
+                            fail.append(tid)
+            print("CLOSE_CALL_JUNIT_SUMMARY=" + json.dumps({"testsSelected": sel, "failedTests": fail, "patchDidNotApply": os.path.exists("test-results/patch-did-not-apply.txt")}))
+            PY
         artifacts:
           - test-results/**
 
@@ -38,6 +53,20 @@ pipelines:
                   if [ -f tests/operations_check.py ] && [ -n "${CC_DIRECT_TEST_COMMAND:-}" ]; then
                     bash -c "$CC_DIRECT_TEST_COMMAND" || test $? -eq 1
                   fi
+                  python - <<'PY'
+                  import json, os, xml.etree.ElementTree as ET
+                  sel, fail = [], []
+                  if os.path.exists("test-results/junit.xml"):
+                      for tc in ET.parse("test-results/junit.xml").getroot().iter("testcase"):
+                          cn = (tc.attrib.get("classname") or "").strip()
+                          nm = (tc.attrib.get("name") or "").strip()
+                          tid = f"{cn}::{nm}" if cn else nm
+                          if tid:
+                              sel.append(tid)
+                              if tc.find("failure") is not None or tc.find("error") is not None:
+                                  fail.append(tid)
+                  print("CLOSE_CALL_JUNIT_SUMMARY=" + json.dumps({"testsSelected": sel, "failedTests": fail, "patchDidNotApply": os.path.exists("test-results/patch-did-not-apply.txt")}))
+                  PY
               artifacts:
                 - test-results/**
 
@@ -59,13 +88,27 @@ pipelines:
                   PATCH_FILE=".closecall/challenges/${CC_CHALLENGE_ID}/original.patch"
                   if [ ! -f "$PATCH_FILE" ] || ! git apply --check "$PATCH_FILE"; then
                     echo "patch_did_not_apply" > test-results/patch-did-not-apply.txt
-                    exit 0
+                  else
+                    git apply "$PATCH_FILE"
+                    bash -c "${CC_TEST_COMMAND:-python -m pytest --junit-xml=test-results/junit.xml}" || test $? -eq 1
+                    if [ -f tests/operations_check.py ] && [ -n "${CC_DIRECT_TEST_COMMAND:-}" ]; then
+                      bash -c "$CC_DIRECT_TEST_COMMAND" || test $? -eq 1
+                    fi
                   fi
-                  git apply "$PATCH_FILE"
-                  bash -c "${CC_TEST_COMMAND:-python -m pytest --junit-xml=test-results/junit.xml}" || test $? -eq 1
-                  if [ -f tests/operations_check.py ] && [ -n "${CC_DIRECT_TEST_COMMAND:-}" ]; then
-                    bash -c "$CC_DIRECT_TEST_COMMAND" || test $? -eq 1
-                  fi
+                  python - <<'PY'
+                  import json, os, xml.etree.ElementTree as ET
+                  sel, fail = [], []
+                  if os.path.exists("test-results/junit.xml"):
+                      for tc in ET.parse("test-results/junit.xml").getroot().iter("testcase"):
+                          cn = (tc.attrib.get("classname") or "").strip()
+                          nm = (tc.attrib.get("name") or "").strip()
+                          tid = f"{cn}::{nm}" if cn else nm
+                          if tid:
+                              sel.append(tid)
+                              if tc.find("failure") is not None or tc.find("error") is not None:
+                                  fail.append(tid)
+                  print("CLOSE_CALL_JUNIT_SUMMARY=" + json.dumps({"testsSelected": sel, "failedTests": fail, "patchDidNotApply": os.path.exists("test-results/patch-did-not-apply.txt")}))
+                  PY
               artifacts:
                 - test-results/**
 
@@ -87,12 +130,26 @@ pipelines:
                   PATCH_FILE=".closecall/challenges/${CC_CHALLENGE_ID}/overcorrection.patch"
                   if [ ! -f "$PATCH_FILE" ] || ! git apply --check "$PATCH_FILE"; then
                     echo "patch_did_not_apply" > test-results/patch-did-not-apply.txt
-                    exit 0
+                  else
+                    git apply "$PATCH_FILE"
+                    bash -c "${CC_TEST_COMMAND:-python -m pytest --junit-xml=test-results/junit.xml}" || test $? -eq 1
+                    if [ -f tests/operations_check.py ] && [ -n "${CC_DIRECT_TEST_COMMAND:-}" ]; then
+                      bash -c "$CC_DIRECT_TEST_COMMAND" || test $? -eq 1
+                    fi
                   fi
-                  git apply "$PATCH_FILE"
-                  bash -c "${CC_TEST_COMMAND:-python -m pytest --junit-xml=test-results/junit.xml}" || test $? -eq 1
-                  if [ -f tests/operations_check.py ] && [ -n "${CC_DIRECT_TEST_COMMAND:-}" ]; then
-                    bash -c "$CC_DIRECT_TEST_COMMAND" || test $? -eq 1
-                  fi
+                  python - <<'PY'
+                  import json, os, xml.etree.ElementTree as ET
+                  sel, fail = [], []
+                  if os.path.exists("test-results/junit.xml"):
+                      for tc in ET.parse("test-results/junit.xml").getroot().iter("testcase"):
+                          cn = (tc.attrib.get("classname") or "").strip()
+                          nm = (tc.attrib.get("name") or "").strip()
+                          tid = f"{cn}::{nm}" if cn else nm
+                          if tid:
+                              sel.append(tid)
+                              if tc.find("failure") is not None or tc.find("error") is not None:
+                                  fail.append(tid)
+                  print("CLOSE_CALL_JUNIT_SUMMARY=" + json.dumps({"testsSelected": sel, "failedTests": fail, "patchDidNotApply": os.path.exists("test-results/patch-did-not-apply.txt")}))
+                  PY
               artifacts:
                 - test-results/**

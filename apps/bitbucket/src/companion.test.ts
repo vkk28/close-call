@@ -162,7 +162,7 @@ describe('Bitbucket report integrity', () => {
     fakes.asApp.mockResolvedValueOnce(response({ values: [{ new: { path: 'new.py' }, old: { path: 'old.py' } }] }));
     await onPush({ ...event, push: { mainbranch: true, ref: 'main', before: 'abcd', after: 'defg' } });
     expect(sent().at(-1)).toMatchObject({ type: 'lookup.relevance', payload: { repo: 'ws/repo', commit: 'defg', changedPaths: ['new.py', 'old.py'] } });
-    expect(fakes.asApp.mock.calls[1]?.[0]).toContain('/diffstat/abcd..defg');
+    expect(fakes.asApp.mock.calls[1]?.[0]).toContain('/diffstat/defg..abcd');
     fakes.asApp.mockResolvedValueOnce(response({ full_name: 'ws/repo' }));
     await onPush({ ...event, push: { mainbranch: false, ref: 'feature', after: 'defg' } });
     expect(fakes.send).toHaveBeenCalledTimes(2);
@@ -403,6 +403,29 @@ describe('Bitbucket report integrity', () => {
       repo: 'ws/repo',
       commit: 'abc1234',
       pipelineUuid: '{real-pipe-uuid-7}',
+    });
+  });
+
+  it('falls back to CLOSE_CALL_JUNIT_SUMMARY in step logs when Bitbucket test_reports/test_cases omits passed tests', async () => {
+    // Normal main-branch build where all 4 tests pass so Bitbucket test_reports/test_cases returns []
+    fakes.asApp
+      .mockResolvedValueOnce(response({ values: [{ uuid: 'step-main-1', name: 'Run tests with JUnit report' }] }))
+      .mockResolvedValueOnce(response({ values: [] })) // Bitbucket omits passed test cases
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          'pytest output...\nCLOSE_CALL_JUNIT_SUMMARY={"testsSelected":["class::watched","class::other"],"failedTests":[],"patchDidNotApply":false}\n',
+      });
+
+    await onBuildStatus(event);
+    expect(sent().at(-1)).toMatchObject({
+      type: 'report.test_report',
+      payload: {
+        repo: 'ws/repo',
+        totalCases: 2,
+        cases: [{ id: 'class::watched', status: 'passed' }],
+      },
     });
   });
 });

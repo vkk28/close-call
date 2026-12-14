@@ -9,6 +9,7 @@ import {
   fetchChangedFiles,
   fetchRepoRef,
   fetchRepoFileAtCommit,
+  fetchStepJunitSummary,
   fetchStepTestCases,
   triggerReplayPipeline,
 } from './bitbucketApi';
@@ -279,11 +280,43 @@ export async function collectAndSubmitReplayResults(params: {
     failedTests: string[];
   }> = [];
 
+  const matchedSteps: Array<{
+    step: { uuid: string; name: string; stateName?: string; resultName?: string };
+    parsed: { versionKey: 'original' | 'overcorrection' | 'corrected'; path: 'normal' | 'direct' };
+    cases: Array<{ id: string; status: 'passed' | 'failed' | 'skipped' | 'error' }> | null;
+  }> = [];
+
   for (const step of steps) {
     const parsed = parseReplayStepMeta(step.name);
     if (!parsed) continue;
-
     const cases = await fetchStepTestCases(workspace, repo, pipelineUuid, step.uuid);
+    matchedSteps.push({ step, parsed, cases });
+  }
+
+  const anyPassedInTestApi = matchedSteps.some((m) =>
+    (m.cases ?? []).some((c) => c.status === 'passed'),
+  );
+
+  for (const { step, parsed, cases } of matchedSteps) {
+    const resultUpper = (step.resultName ?? '').toUpperCase();
+    const stepErrored =
+      resultUpper === 'ERROR' || resultUpper === 'STOPPED' || resultUpper === 'EXPIRED';
+
+    if (!anyPassedInTestApi) {
+      const summary = await fetchStepJunitSummary(workspace, repo, pipelineUuid, step.uuid);
+      if (summary) {
+        collectedSteps.push({
+          versionKey: parsed.versionKey,
+          path: parsed.path,
+          patchDidNotApply: summary.patchDidNotApply,
+          errorOrTimeout: stepErrored,
+          testsSelected: summary.testsSelected,
+          failedTests: summary.failedTests,
+        });
+        continue;
+      }
+    }
+
     if (cases === null) {
       collectedSteps.push({
         versionKey: parsed.versionKey,
@@ -296,12 +329,7 @@ export async function collectAndSubmitReplayResults(params: {
       continue;
     }
 
-    const resultUpper = (step.resultName ?? '').toUpperCase();
-    const errorOrTimeout =
-      resultUpper === 'ERROR' ||
-      resultUpper === 'STOPPED' ||
-      resultUpper === 'EXPIRED' ||
-      cases.some((c) => c.status === 'error');
+    const errorOrTimeout = stepErrored || cases.some((c) => c.status === 'error');
     const patchDidNotApply =
       parsed.versionKey !== 'corrected' &&
       cases.length === 0 &&
@@ -334,6 +362,16 @@ export async function collectAndSubmitReplayResults(params: {
       },
     },
     cfg,
+  );
+  console.info(
+    JSON.stringify({
+      event: 'close_call.replay_result',
+      repo: repoRef,
+      runId,
+      pipelineUuid,
+      stepCount: collectedSteps.length,
+      submitted: res.ok,
+    }),
   );
   return { submitted: res.ok, runId };
 }
@@ -435,17 +473,53 @@ export async function onBuildStatus(event: Record<string, unknown>) {
 
       let totalCases = 0;
       const matchingCases: Array<{ id: string; status: 'passed' | 'failed' | 'skipped' | 'error' }> = [];
+      let sawPassedCase = false;
 
       for (const step of steps) {
         const cases = await fetchStepTestCases(workspace, repo, resolvedPipelineUuid, step.uuid);
         if (cases === null) return { ok: true };
         totalCases += cases.length;
         for (const c of cases) {
+          if (c.status === 'passed') sawPassedCase = true;
           if (watchedIds.has(c.id)) {
             matchingCases.push(c);
           }
         }
       }
+
+      // Bitbucket's test_reports/test_cases API omits passed tests; when no passed cases
+      // appeared from that endpoint, check each step's structured CLOSE_CALL_JUNIT_SUMMARY line.
+      if (!sawPassedCase) {
+        let logTotal = 0;
+        const logMatching: Array<{ id: string; status: 'passed' | 'failed' | 'skipped' | 'error' }> = [];
+        for (const step of steps) {
+          const summary = await fetchStepJunitSummary(workspace, repo, resolvedPipelineUuid, step.uuid);
+          if (!summary) continue;
+          const failSet = new Set(summary.failedTests);
+          logTotal += summary.testsSelected.length;
+          for (const id of summary.testsSelected) {
+            if (watchedIds.has(id)) {
+              logMatching.push({ id, status: failSet.has(id) ? 'failed' : 'passed' });
+            }
+          }
+        }
+        if (logTotal > 0) {
+          totalCases = logTotal;
+          matchingCases.length = 0;
+          matchingCases.push(...logMatching);
+        }
+      }
+
+      console.info(
+        JSON.stringify({
+          event: 'close_call.onBuildStatus.test_report',
+          repo: repoRef,
+          branch,
+          pipelineUuid: resolvedPipelineUuid,
+          totalCases,
+          matchedCount: matchingCases.length,
+        }),
+      );
 
       const reported = await sendBridgeMessage(
         {
@@ -508,12 +582,23 @@ export async function onPush(event: Record<string, unknown>) {
       '',
   );
 
+  // Bitbucket Cloud REST API v2.0 /diffstat/{spec} uses head..base (new..old) order
+  // (opposite of git diff base..head) to return forward changes introduced in latestCommit.
   const changedPaths = Array.isArray(event['changedPaths'])
     ? (event['changedPaths'] as string[])
     : await fetchChangedFiles(workspace, repo, {
-      revision: prevCommit ? `${prevCommit}..${latestCommit}` : latestCommit,
+      revision: prevCommit ? `${latestCommit}..${prevCommit}` : latestCommit,
     });
   if (!changedPaths) return { ok: false };
+  console.info(
+    JSON.stringify({
+      event: 'close_call.onPush',
+      repo: repoRef,
+      branch: String(ref),
+      commit: latestCommit.slice(0, 12),
+      changedCount: changedPaths.length,
+    }),
+  );
 
   // 1. Guardrail file check (section 7.6)
   const grLookup = await sendBridgeMessage<{ files?: string[]; approvedTags?: string[] }>(
