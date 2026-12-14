@@ -118,13 +118,37 @@ describe('Package 7 — MCP client workflow, Refunds exception conflict evaluati
     const manifestYaml = parseYaml(
       fs.readFileSync(path.resolve('apps/main/manifest.yml'), 'utf8'),
     ) as {
-      app: { rovo: { tag: string } };
-      modules: { 'rovo:mcp': Array<{ tools: string[] }> };
+      app: { id: string; rovo: { tag: string } };
+      modules: {
+        'rovo:mcp': Array<{ tools: string[] }>;
+        action: Array<{ key: string; actionVerb: string }>;
+      };
     };
     const mcpTools = manifestYaml.modules['rovo:mcp'][0]!.tools;
-    expect(mcpTools).toHaveLength(10);
-    expect(mcpTools).toContain('query_org_memory');
-    expect(mcpTools).toContain('investigate_change_risk');
+    const expectedMcpTools = [
+      'complete_fire_drill',
+      'get_agent_guardrails',
+      'get_close_calls',
+      'get_defense_map',
+      'get_protection_status',
+      'investigate_change_risk',
+      'preflight_audit_diff',
+      'query_org_memory',
+      'report_close_call',
+      'start_fire_drill',
+    ];
+    expect(new Set(mcpTools).size).toBe(mcpTools.length);
+    expect([...mcpTools].sort()).toEqual(expectedMcpTools);
+    expect(mcpTools).not.toContain('get_safeguard_evidence');
+    expect(mcpTools).not.toContain('get_fire_drill_status');
+    const actionVerbs = new Map(manifestYaml.modules.action.map((a) => [a.key, a.actionVerb]));
+    for (const toolKey of mcpTools) {
+      expect(actionVerbs.has(toolKey), `undeclared MCP action ${toolKey}`).toBe(true);
+    }
+    expect(actionVerbs.get('query_org_memory')).toBe('GET');
+    expect(actionVerbs.get('investigate_change_risk')).toBe('GET');
+    expect(actionVerbs.get('get_defense_map')).toBe('GET');
+    expect(actionVerbs.get('report_close_call')).toBe('CREATE');
     expect(manifestYaml.app.rovo.tag).toBe('closecal');
 
     handle = await createTestDb();

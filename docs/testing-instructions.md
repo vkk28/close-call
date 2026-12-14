@@ -1,48 +1,49 @@
 # Test Close Call (Judge Walkthrough & Rehearsal Guide)
 
-The fastest way to judge Close Call is to open the Jira project page and choose **Explore a complete example** (zero writes, zero setup) or **Try a challenge** (~60 seconds), inspect how two green builds passing the same four tests still miss a **duplicate payment capture**, and see how **Refunds** blocks an over-broad fix that would reject an authorized second shipment. A [local 21-run replay](#local-replay) also runs offline with zero Atlassian account.
+The fastest way to evaluate Close Call after installation is to open any Jira project as a regular (non-admin) user, open **Close Call**, and choose **Explore a complete example** (zero writes, zero setup) or **Try a challenge** (~60 seconds). You can also run the [21-run local replay](#local-replay) offline with no Atlassian account.
 
-## Shortest primary judge route (3–5 minutes, zero setup)
-
-When Close Call opens on an empty project (or when launched from the **Quick start & privacy** tab), first-time users see three clear choices:
-
-| Choice | Target time | Setup required | Writes or calls made |
-| --- | --- | --- | --- |
-| **Try a challenge** | ~60 seconds | None | Zero — runs browser-local counterexample discovery & **Blind challenge mode** |
-| **Explore a complete example** | ~2–3 minutes | None | Zero — loads isolated read-only sample workspace (0 SQL writes, 0 LLM calls, 0 bridge calls) |
-| **Connect your organization** | Live product | See prerequisites below | Live Jira, optional Confluence, Teamwork Graph, Rovo/MCP, and Bitbucket companion |
-
-Inside **Explore a complete example** (identifiable by the persistent **Read-Only Example Workspace** banner and **Exit example workspace** button):
-
-1. **Defense Map & Protection Effectiveness**: Inspect the 90-day Billing map (14 recorded close calls; 4/4 retry cases passed automated checks before human review). Click **Trace one close call**, switch to **Table view**, and switch to **Protection effectiveness** to answer *"What happened to the lessons we learned?"* with explicit non-exclusive units, denominators, recurring human-dependent patterns, and open gap age.
-2. **Two green builds, same four tests (Compare runs)**: Click **Compare runs** on the **Protection lost** alert. Review:
-   - The **Protection Claim Card** (historical milestones *Patched*, *Demonstrated*, *Observed* kept separate from current state *Lost*).
-   - **Protection loss investigation** (`discovery_gap` vs `assertion_weakened`).
-   - **5-stage Replay History**: compare **Before** (4 tests), **After move** (1 test selected — discovery gap), **Direct file** (3 tests on same commit), **Weakened assertion** (all 4 tests still pass, yet the `$60` total hides duplicate capture `A, A` vs authorized shipments `A, B`), and **After repair** (4 tests restored; replay alone never adds `Observed` credit).
-3. **Counterexample Discovery & Blind Challenge Mode**: Open **Holes & exercise**:
-   - In **Counterexample discovery**, click **Find a counterexample** on Payments (`A, A, B` fools total/count assertions), then **Test overly restrictive fix** to see one-capture-per-order block authorized shipment `B`. Switch to **Inventory** and **Scheduling** to verify multi-domain models.
-   - Switch to **Blind challenge mode**, pick or randomize a hidden approved case, make an ephemeral prediction, run the evidence-only diagnosis, and reveal the hidden change.
-4. **Refunds exception & organizational intelligence**: Open **Callbacks** to inspect Refunds' split-shipment conflict (*Partial Capture & Split Settlement*) and the de-identified contrast pair (`A, A` duplicate retry vs `A, B` valid split shipment). Open **Dependencies & drift** to inspect open Jira work at risk, the 3-team **Cross-team executable verification matrix**, and **Confluence decision drift**.
-5. **Privacy & readiness**: Open **Quick start & privacy** to inspect data boundaries and live prerequisites, then click **Exit example workspace**.
-
-## Prerequisites: main app vs optional integrations
+## Primary post-install judge route (3–5 minutes, non-admin, zero setup)
 
 > **Public installation links (`production` `v2.0.0`, Sharing enabled):**
-> - **Close Call (Main Jira + Confluence app):** [Install Close Call](https://developer.atlassian.com/console/install/61041140-819e-4193-a97a-247e46fcc01a?signature=AYABeENJQAZ1Z02Cp%2BvHrRBFQQwAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBGUxBh2iUIFaVfiZ%2Bd%2FJA3AAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJON3LTXVCWsxdiTvQIBEIA7dznQPchuK18QqzsZngdW5VQCY53XoERYJmRtBraibplEGmKYbBPQp%2B1%2FF5UMmDWOzVyNommncJYR4OUAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFVfKGaI9M2Xl2xuKheZgElAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMEyI%2FI0ox3qroeDPSAgEQgDscbTXPHRxei%2B7Na57iW5JBoKJpFgCIf90xf7Y0XPsiHTvUr%2BJcSLABWhHe8c8CgIVMhonOq2MaYmT4ywAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEARDhRKGuaAzpSAx59rg%2BLWkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAy4iRBu3Uxast%2BNqjECARCAO0Pzhc25eTTCIB9tghyzqm3rz6mCc%2FzDdyop0fAgD3OYxFxHLkhej1YGB9ouCo%2BhS2nrLDZzAakxGmrAAgAAAAAMAAAQAAAAAAAAAAAAAAAAAFIL6slWKRfyawXEyjyHGx7%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADL1GN1g3RkoIZZ1dEwkS7PAfhVhUd9HbCsN1uY11T3T7qJtcCUYxpeRHxxpidVmZTzFDaxDCZ6VRGeLKGX0pRB%2F%2Bt8%3D&product=jira&product=confluence)
-> - **Close Call Bitbucket (Optional companion app):** [Install Close Call Bitbucket](https://developer.atlassian.com/console/install/1ae11761-4457-47b5-967d-c0209ba4d746?signature=AYABeCn67S8FmZqG5xpLgoRisksAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBx7glEtKqKiaEVBmaiDAlKAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDH9vAC%2FjiZYxoSN%2BHgIBEIA7ba5yAJWxv4LQpRIo2MkSOl4qoku1UW5BibodU%2FjWMkpbB1dehnGA84lfQ2Hpe6sMYDZ%2FMLdXtcfIFNsAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgH%2B1CRP7TfVj%2BBBsWEChZt6AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQM6nrgFhd1WkorVzt7AgEQgDsT7b9kCS7GpT5H9NcYLEjPGqa%2BdvoGT4oNg%2FcrqW4zfI%2FXZlgajLIJTRJMRJvUTootsXGwss3rVH0OGAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAcaXSQwpGj%2FEkHObVJCbVsEAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAx45RddZSTo7dt0z6MCARCAO6JbI9%2BlFO3SV1nyk%2FyA6dwBMvvZGpNVHGkhxmVhh%2BdJngGDPmodgLw5eQg5%2FgrBG%2F%2F4EKpjoOO6%2FOzFAgAAAAAMAAAQAAAAAAAAAAAAAAAAABCccgEE7qYD6xw5w%2Bf%2F687%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADLyYSAC8nwrYoGLQp2ojeboIOeGHlIfwuFLnO5%2F1YGa55Wi0J9Iv1aO9%2FpPHA6P%2FsPFH3os%2B0SkMHRxcmnF17Cz9UQ%3D&product=bitbucket)
->
-> Clean production installation and clean uninstallation via the main public link were verified live on a fresh site (`kashyapvarun2808.atlassian.net`, Jira + Confluence, zero UI error banners across all 5 Admin tabs). Note: on a brand-new cold Forge SQL (TiDB) database, initial `onLifecycle` migration of `v001`–`v045` may reach Forge's 25s trigger timeout; `migrationRunner` is idempotent and completes remaining migrations seamlessly on first page open.
+> - **Main app (required — Jira + optional Confluence):** [Install Close Call](https://developer.atlassian.com/console/install/61041140-819e-4193-a97a-247e46fcc01a?signature=AYABeENJQAZ1Z02Cp%2BvHrRBFQQwAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBGUxBh2iUIFaVfiZ%2Bd%2FJA3AAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJON3LTXVCWsxdiTvQIBEIA7dznQPchuK18QqzsZngdW5VQCY53XoERYJmRtBraibplEGmKYbBPQp%2B1%2FF5UMmDWOzVyNommncJYR4OUAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFVfKGaI9M2Xl2xuKheZgElAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMEyI%2FI0ox3qroeDPSAgEQgDscbTXPHRxei%2B7Na57iW5JBoKJpFgCIf90xf7Y0XPsiHTvUr%2BJcSLABWhHe8c8CgIVMhonOq2MaYmT4ywAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEARDhRKGuaAzpSAx59rg%2BLWkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAy4iRBu3Uxast%2BNqjECARCAO0Pzhc25eTTCIB9tghyzqm3rz6mCc%2FzDdyop0fAgD3OYxFxHLkhej1YGB9ouCo%2BhS2nrLDZzAakxGmrAAgAAAAAMAAAQAAAAAAAAAAAAAAAAAFIL6slWKRfyawXEyjyHGx7%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADL1GN1g3RkoIZZ1dEwkS7PAfhVhUd9HbCsN1uY11T3T7qJtcCUYxpeRHxxpidVmZTzFDaxDCZ6VRGeLKGX0pRB%2F%2Bt8%3D&product=jira&product=confluence)
+> - **Bitbucket companion (optional):** [Install Close Call Bitbucket](https://developer.atlassian.com/console/install/1ae11761-4457-47b5-967d-c0209ba4d746?signature=AYABeCn67S8FmZqG5xpLgoRisksAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBx7glEtKqKiaEVBmaiDAlKAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDH9vAC%2FjiZYxoSN%2BHgIBEIA7ba5yAJWxv4LQpRIo2MkSOl4qoku1UW5BibodU%2FjWMkpbB1dehnGA84lfQ2Hpe6sMYDZ%2FMLdXtcfIFNsAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgH%2B1CRP7TfVj%2BBBsWEChZt6AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQM6nrgFhd1WkorVzt7AgEQgDsT7b9kCS7GpT5H9NcYLEjPGqa%2BdvoGT4oNg%2FcrqW4zfI%2FXZlgajLIJTRJMRJvUTootsXGwss3rVH0OGAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAcaXSQwpGj%2FEkHObVJCbVsEAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAx45RddZSTo7dt0z6MCARCAO6JbI9%2BlFO3SV1nyk%2FyA6dwBMvvZGpNVHGkhxmVhh%2BdJngGDPmodgLw5eQg5%2FgrBG%2F%2F4EKpjoOO6%2FOzFAgAAAAAMAAAQAAAAAAAAAAAAAAAAABCccgEE7qYD6xw5w%2Bf%2F687%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADLyYSAC8nwrYoGLQp2ojeboIOeGHlIfwuFLnO5%2F1YGa55Wi0J9Iv1aO9%2FpPHA6P%2FsPFH3os%2B0SkMHRxcmnF17Cz9UQ%3D&product=bitbucket)
 
-### Main Forge app (`apps/main`) — required install prerequisites
-- A disposable Atlassian Cloud site with **Jira** installed (Confluence is optional in `app.compatibility`).
-- **Org-admin / site-admin install consent:** `apps/main/manifest.yml` declares Teamwork Graph scopes (`read:graph:*`), which require an Atlassian **organization administrator** to approve during app installation. Runtime fallback (`GRAPH_FALLBACK_NOTICE`) handles missing persisted queries or unavailable Graph calls at runtime, but does **not** remove install-time consent for declared manifest scopes.
-- Jira **Administer Jira** permission is required only for **Apps → Close Call → Settings & bridge** and **Demo workspace** provisioning. Non-admin users can use the Read-Only Example Workspace, Blind Challenge mode, Defense Map, and issue panels immediately.
+> **Cold-install note:** On a brand-new Forge SQL (TiDB) database, the install hook (`onLifecycle`) applies 45 migrations (`v001`–`v045`) and can hit Forge's 25-second trigger limit once before completing automatically on first page open. If your first project open takes more than a few seconds or shows a setup notice, wait ~10–15 seconds and click **Try again** (or click **Explore a complete example** immediately — it runs locally in the browser with zero database calls). No project reset or admin action is required.
 
-### Optional integrations (configured after main-app install)
-- **Confluence (`CCDEMO` / team spaces):** Enables live exposure checks with read-time SHA-256 citation verification, the Defense Summary macro, page byline, and Confluence decision drift detection.
-- **Teamwork Graph persisted Cypher query:** Configure the registered query key in **Settings & bridge** (candidate query in [docs/m0-findings.md](m0-findings.md)) for live shared-repository discovery across unrelated project keys. Without it, Close Call explicitly labels fallback discovery (`GRAPH_FALLBACK_NOTICE`).
-- **Rovo & external MCP client:** Ask Rovo works on the installed development site with `app.rovo` (`tag: closecal`). External IDE MCP access to all 10 `rovo:mcp` tools requires Atlassian Administration MCP enablement and client sign-in.
-- **Bitbucket companion (`apps/bitbucket`):** Requires installing the companion app on a disposable Bitbucket workspace, pairing the `cc-bridge` web trigger URL and HMAC secret, enabling Bitbucket Pipelines + **Tests [Beta]**, and configuring `close-call-replay` (see [`snippets/README.md`](../snippets/README.md)).
+Opening **Close Call** on an empty Jira project (no admin setup needed after installation) presents three choices:
+
+| Choice | Target time | Post-install setup | Writes or backend calls |
+| --- | --- | --- | --- |
+| **Try a challenge** | ~60 seconds | None (non-admin) | Zero — browser-local counterexample discovery & **Blind challenge mode** |
+| **Explore a complete example** | ~2–3 minutes | None (non-admin) | Zero — isolated read-only sample workspace (0 resolver calls, 0 Realtime subscriptions, 0 SQL writes, 0 LLM calls) |
+| **Connect your organization** | Live product | Optional integrations below | Live Jira, optional Confluence, Ask Rovo, Teamwork Graph, MCP, and Bitbucket companion |
+
+### Short walkthrough inside Explore a complete example
+
+Confirm the persistent **Read-only example workspace** banner and **Exit example workspace** button remain visible throughout:
+
+1. **Defense Map, Accessible Table & Protection Effectiveness:** Inspect the Billing sample map (4/4 retry cases passed automated checks before human review). Click **Trace one close call**, switch to **Table view** (verify keyboard tab navigation and visible focus), and switch to **Protection effectiveness** to inspect non-exclusive units, denominators, recurring human-dependent patterns, and open gap age.
+2. **Compare runs (two green builds, same four tests):** Click **Compare runs** on the **Protection lost** card. Verify:
+   - **Protection Claim Card:** Historical milestones (*Patched*, *Demonstrated*) remain separate from current state (*Lost*).
+   - **Weakened assertion & restored ledger:** All 4 tests ran and passed, yet checking only the `$60` total let duplicate capture `A, A` (`$30 + $30 = $60`, dropping shipment `B`) look identical to `A, B` (`$30 + $30 = $60`). Restoring operation-level assertions clears `protection_lost` (*Demonstrated*) without granting **Observed** credit (reserved for a later distinct real catch in ordinary work).
+3. **Counterexample Discovery & Blind Challenge Mode:** Open **Holes & exercise**:
+   - In **Counterexample discovery**, click **Find a counterexample** on Payments (`A → A → B`), then **Test overly restrictive fix** to see `"allow at most one capture per order"` reject authorized shipment `B`. Check **Inventory** and **Scheduling**.
+   - Switch to **Blind challenge mode**, pick or randomize a hidden case, select an ephemeral prediction, click **Diagnose from evidence**, and click **Reveal hidden change**.
+4. **Refunds exception & cross-team intelligence:** Open **Callbacks** to inspect Refunds' split-shipment conflict (*Partial Capture & Split Settlement*) and the de-identified contrast pair (`A, A -> A` vs `A, B -> A, B`) with zero live mutation buttons shown. Open **Dependencies & drift** to inspect open work at risk, the 3-team verification matrix, and Confluence decision drift.
+5. **Privacy & Exit:** Open **Quick start & privacy** to verify data boundaries, then click **Exit example workspace** and verify the view returns cleanly to your empty Jira project with zero sample counts leaked.
+
+## Install-time consent vs non-admin use vs optional runtime integrations
+
+| Layer | Who acts | Required for example walkthrough? | Details |
+| --- | --- | --- | --- |
+| **Main app install** (`apps/main`) | Organization admin (install-time consent) | Required once to install app on site | `apps/main/manifest.yml` declares Teamwork Graph scopes (`read:graph:*`), which Atlassian requires an **organization administrator** to approve at install time. Runtime fallback does not remove install-time scope consent. Confluence is optional in `app.compatibility`. |
+| **Non-admin project use** | Any Jira project viewer | **Yes — primary route** | **Explore a complete example**, **Try a challenge**, Defense Map, Protection Effectiveness, and issue panels work immediately with zero admin configuration after installation. |
+| **Demo workspace & site settings** | Jira admin (`Administer Jira`) | Optional (for live seeded Jira/Confluence walkthrough) | **Apps → Close Call** (Settings & bridge, Demo workspace provisioning). Hidden from non-admins. |
+| **Ask Rovo (`Close Call` agent)** | Site user with Rovo | Optional (verified live in development) | Works on an installed site with Rovo enabled (`app.rovo` `tag: closecal`, `check-close-calls-before-change` skill). **Use Ask Rovo first** for live agent checks. |
+| **Confluence (`CCDEMO` / team spaces)** | Optional product on same install | Optional | Enables live exposure checks with read-time SHA-256 citation verification, Defense Summary macro, page byline, and decision drift detection. |
+| **External Forge MCP client** | Org admin enablement + OAuth 2.1 client | Optional *(live custom-tool invocation pending owner OAuth check)* | Per-app endpoint: `https://mcp.atlassian.com/forge/61041140-819e-4193-a97a-247e46fcc01a`. Enable **Expose tools to MCP-compatible apps** in Atlassian Administration, then connect an OAuth 2.1 MCP client selecting your site. See [canonical MCP inventory](architecture.md#mcp-tool-inventory). |
+| **Teamwork Graph persisted query** | Org admin + Jira admin setting | Optional *(live positive shared-repo query pending tenant setup)* | Without a linked Bitbucket workspace and registered persisted Cypher query key in **Settings & bridge** (candidate query in [docs/m0-findings.md](m0-findings.md)), Close Call displays `Couldn't check the Teamwork Graph; used Jira data.` and uses Jira area/code-clue fallback. |
+| **Bitbucket companion (`apps/bitbucket`)** | Bitbucket workspace admin + Jira admin | Optional | Installs on a disposable Bitbucket workspace, pairs `cc-bridge` URL + HMAC secret, configures watched branch + `close-call-replay` snippet (see [`snippets/README.md`](../snippets/README.md)). |
 
 ## Live development walkthrough (seeded workspace)
 
@@ -56,32 +57,32 @@ Use a disposable site with `apps/main` installed:
 
    Open the **Close Call** issue panel (refresh if needed), click **What Close Call knows**, review the private suggestion, and choose **Confirm close call**.
 5. **Dependencies, Cross-Team Matrix & Decision Drift:** Open **Dependencies & drift** to inspect open work at risk, record a verification outcome (choosing whether to approve de-identified cross-team sharing), and review Confluence decision drift (**Editorial / spelling only** vs **Approve revised challenge & revalidate**).
-6. **Optional Rovo, MCP, Guardrails & Surfaces:**
-   - **Rovo:** Ask `"Which safeguards stopped working in CCBILL?"` or `"I'm changing retry behavior in payment-client. Check our organizational knowledge before I start."`
-   - **MCP (10 tools):** After admin enablement, verify all 10 tools are listed, call `query_org_memory` and `investigate_change_risk`, and optionally test `start_fire_drill` → local 3-way run → `complete_fire_drill` (`path: "local"`, single-use token, human **Confirm drill** → `Attested`, never `CI-confirmed` or `Observed`).
+6. **Ask Rovo (verified live first), Conditional External MCP, Guardrails & Surfaces:**
+   - **Ask Rovo (verified live in development):** Open Ask Rovo → **Close Call** and ask `"I'm changing retry behavior in payment-client in CCBILL. Evaluate 'Allow at most one capture per order' before I start."` Confirm it surfaces the retry near misses, the `A → A → B` counterexample warning against blocking shipment `B`, and `Protection Lost`.
+   - **External Forge MCP (conditional until owner OAuth check completes):** After enabling external MCP exposure in Atlassian Administration, connect an OAuth 2.1 client to `https://mcp.atlassian.com/forge/61041140-819e-4193-a97a-247e46fcc01a` for the target site, run `tools/list` against the [10 declared manifest tools](architecture.md#mcp-tool-inventory), and invoke read-only `query_org_memory` and `investigate_change_risk` on `CCBILL` / `payment-client`. (Avoid invoking write actions such as `report_close_call` just to check connectivity.)
    - **Guardrails:** In **Apps → Close Call → Guardrails & rule checks**, run `CC-R1` blinded rule check and inspect baseline vs with-rule misses and false alarms.
    - **Dashboard & Confluence:** Add the **Close Call defense summary** Jira gadget (`CCBILL`), Confluence **Close Call Defense Summary** macro (`CCBILL`), and open the **Close Calls** page byline.
 
-## Live Bitbucket weakened-assertion runbook (owner execution)
+## Live Bitbucket weakened-assertion runbook
 
-To exercise the full live Bitbucket 3-stage weakened-assertion lifecycle on a disposable connected repository (requires owner authorization before pushing to external repos):
+The full three-stage weakened-assertion lifecycle was verified live in development on `2026-12-14` (`codegeist-2026_2808/close-call-demo` → `one-atlas-inhy.atlassian.net`: `6e15a7f9` → `0138bdaf` → `44631e62`, see [`docs/progress.md`](progress.md)). To reproduce or rerun it on a disposable connected repository (requires repository push authorization):
 
-1. **Stage 1 — Baseline protected (`4/4` tests pass, original fails):** Push the clean baseline `demo-repo/` commit to a watched branch. Confirm `apps/bitbucket` triggers `close-call-replay`, posts signed `report.replay_started` and `report.replay_result`, and marks the safeguard `protected` (`Demonstrated`, `0` `Observed`).
+1. **Stage 1 — Baseline protected (`4/4` tests pass, original fails):** Push the clean baseline `demo-repo/` commit to the watched branch (`mainBranch`, default `main`) with an active challenge bound to `<workspace>/<repo_slug>` and matching `.closecall/challenges/<challengeId>/` patches (see [`snippets/README.md`](../snippets/README.md)). Confirm `apps/bitbucket` triggers `close-call-replay`, posts signed `report.replay_started` and `report.replay_result`, and marks the safeguard `protected` (`Demonstrated`, `0` `Observed`).
 2. **Stage 2 — Weakened assertion (`4/4` tests still pass, original bug slips through):** Edit `tests/test_operations.py` so `test_retry` asserts only `total_captured(ledger) == 60` (keeping all 4 test names identical and green on the normal build). Commit and push. Confirm:
    - Ordinary branch build is **green** (`4/4` passing).
-   - `close-call-replay` reports `original` **passed** with all 4 expected tests selected.
-   - Jira marks the safeguard **`protection_lost`** with `assertion_weakened` diagnosis (`Protection loss investigation`) and lets a human create one idempotent Jira repair work item.
-3. **Stage 3 — Verified restoration (`4/4` tests pass, original fails again):** Restore exact operation ledger assertions in `tests/test_operations.py`, commit, and push. Confirm Jira restores **`protected`** status while keeping **`Observed` unchanged** (`0` replay-granted `Observed` catches).
+   - `close-call-replay` reports `original` **passed** with all 4 expected tests selected (`CLOSE_CALL_JUNIT_SUMMARY`).
+   - Jira marks the safeguard **`protection_lost`** with `assertion_weakened` diagnosis (`Protection loss investigation`) and creates one idempotent Jira repair work item when requested.
+3. **Stage 3 — Verified restoration (`4/4` tests pass, original fails again):** Restore exact operation-ledger assertions in `tests/test_operations.py`, commit, and push. Confirm Jira restores **`protected`** status while keeping **`Observed` unchanged** (`0` replay-granted `Observed` catches).
 
 ## Permissions and privacy checks
 
-- **Non-admin viewer:** Open **Apps → Close Call** — bridge settings and demo controls must not appear.
+- **Non-admin viewer:** Open **Apps → Close Call** — bridge settings and demo controls must not appear. Open a Jira project → **Close Call → Explore a complete example** — all example tabs must render with zero backend requests (verify in browser DevTools Network tab from entry until exit).
 - **Two viewers with different source access:** Compare issue panel, callback citations, decision drift, cross-team verification matrix, Rovo `investigate_change_risk`, and MCP `query_org_memory`. Restricted sources must reveal zero quotes or conclusions; revoking access removes visibility on the next read.
 - **Confidential reports:** Check confidential mode on a manual report; reporter/catcher identities are omitted and external writes are skipped.
 
-## Local replay (zero Atlassian account) {#local-replay}
+## Local replay
 
-From the monorepo root with Git and Python 3 installed:
+Requires Git and Python 3; no Atlassian account is needed. From the `close-call/` monorepo root:
 
 ```sh
 cd demo-repo
@@ -103,21 +104,21 @@ The verifier executes **21 `pytest` runs** across three variants (`original`, `o
 | Inventory — Stock reservation | 3 | Fail | Fail | Pass |
 | Scheduling — DST recurrence | 3 | Fail | Fail | Pass |
 
-## Clean-install, uninstall & independent rehearsal checklist
+## Clean-install, non-admin walkthrough & rehearsal checklist
 
-Before submitting a public install link (owner action once distribution policy is finalized):
+Clean production install (Jira + Confluence) and uninstall were verified on `2026-12-14` (`kashyapvarun2808.atlassian.net`, Admin tabs). To complete the remaining non-admin browser walkthrough on a disposable site or project:
 
-1. Install `apps/main` fresh onto a clean disposable Atlassian Cloud site (separate from `one-atlas-inhy.atlassian.net`).
-2. Record:
-   - **Install consent friction:** whether org-admin approval for `read:graph:*` succeeded cleanly and how long installation took.
-   - **Time to insight (without setup):** have an independent person who did not build Close Call open the project page, click **Explore a complete example** and **Try a challenge**, and measure how long it takes them to explain (a) why both green builds passed 4/4 tests, (b) why Refunds rejected one-capture-per-order, and (c) how the repair was verified.
-   - **Confusing terminology:** note any label, status badge, or flow step that required explanation; refine and repeat once.
-3. Verify clean uninstall leaves no broken Jira/Confluence surfaces or orphan non-demo data.
+1. Sign in as a **non-admin** Jira user with browse access to an empty/disposable project.
+2. Open browser DevTools → Network tab, navigate to the project → **Close Call**, wait for initial project load, clear Network log, then click **Explore a complete example**.
+3. Complete steps 1–5 of **Short walkthrough inside Explore a complete example** above (including narrow viewport, keyboard Tab/Arrow navigation, light & dark Jira theme toggle).
+4. Confirm zero app resolver invocations, Realtime subscriptions, SQL writes, LLM calls, issue creations, or team messages occurred between entering the example and clicking **Exit example workspace**.
+5. Record time to insight and any confusing labels (and keep the independent human study kit in [`docs/study-kit/facilitator-script.md`](study-kit/facilitator-script.md) separate from informal checks).
 
 ## Troubleshooting & non-destructive cleanup
 
+- **First page open is slow or shows setup notice on a brand-new installation:** Initial Forge SQL migrations (`v001`–`v045`) may still be finishing after install; wait ~10–15 seconds and click **Try again**, or click **Explore a complete example** while setup completes. No data reset or admin action is needed.
 - **Demo load failed (`key collision` / permissions):** Ensure `CCBILL`, `CCREF`, `CCCHK`, `CCANL`, and `CCDEMO` are unused and the caller has **Administer Jira** (and Confluence space creation rights if Confluence is installed). Existing projects and spaces are never modified or deleted.
 - **Exposure check returned `unknown`:** Expected whenever a Confluence page is silent on the proposed fix or inaccessible to the caller (silence is never treated as support). Confirm the caller can open the page directly in Confluence and retry.
-- **Graph shows `fallback_active`:** Expected until a persisted Cypher query key is registered in **Settings & bridge** on a tenant with Teamwork Graph scopes consented.
+- **Graph shows `fallback_active`:** Expected until a linked Bitbucket workspace and persisted Cypher query key are configured in **Settings & bridge** on a tenant with Teamwork Graph scopes consented.
 - **Non-destructive reset:** In **Apps → Close Call → Demo workspace**, choose **Reset demo** to restore the seeded baseline (`Demo data v2026.1`). Inspect any manually added comments or work items separately.
 - **Full demo batch removal:** Verify the demo containers hold only disposable data, type `Close Call demo`, and choose **Remove demo**. Only containers whose tracked identities match the batch are deleted; pre-existing projects/spaces stay untouched.
