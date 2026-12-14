@@ -96,4 +96,5 @@ export function runBuiltInSampleExercise(rawInput: unknown): SampleExerciseResul
 }
 
 export * from './counterexample.js';
+export * from './blindChallenge.js';
 export { investigateProtectionLoss } from '../replays/investigate.js';

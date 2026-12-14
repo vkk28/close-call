@@ -359,5 +359,40 @@ export const ActionQueryOrgMemoryInputSchema = z.object({
 });
 export type ActionQueryOrgMemoryInput = z.infer<typeof ActionQueryOrgMemoryInputSchema>;
 
+// ── Package 5: Blind Challenge Mode (Observable-evidence diagnosis) ──
+
+export const BlindInterpretationSchema = z.enum([
+  'no_loss_harmless_change',
+  'discovery_gap',
+  'assertion_weakened',
+  'overcorrection_detected',
+  'revalidation_required',
+  'inconclusive',
+  'protection_demonstrated',
+]);
+export type BlindInterpretation = z.infer<typeof BlindInterpretationSchema>;
+
+export const BlindEvidenceSourceSchema = z.enum([
+  'built_in_model',
+  'recorded_example',
+  'live_repository_run',
+]);
+export type BlindEvidenceSource = z.infer<typeof BlindEvidenceSourceSchema>;
+
+export const BlindObservableEvidenceSchema = z.object({
+  normalBuildPassed: z.boolean(),
+  expectedTests: z.array(z.string()),
+  selectedTests: z.array(z.string()),
+  originalOutcome: z.enum(['pass', 'fail', 'error', 'missing']),
+  overcorrectionOutcome: z.enum(['pass', 'fail', 'error', 'missing']),
+  correctedOutcome: z.enum(['pass', 'fail', 'error', 'missing']),
+  directOriginalOutcome: z.enum(['pass', 'fail', 'error', 'missing']).nullable().optional(),
+  patchError: z.boolean().optional(),
+  reportIncomplete: z.boolean().optional(),
+  specChangeClassification: z.enum(['none', 'editorial', 'substantive']).optional(),
+  proposedFixRejectedValidException: z.boolean().optional(),
+});
+export type BlindObservableEvidence = z.infer<typeof BlindObservableEvidenceSchema>;
+
 // Re-export helper type used by callers
 export type ProvenanceKind = z.infer<typeof EvidenceProvenanceSchema>;

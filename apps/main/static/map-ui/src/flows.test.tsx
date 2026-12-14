@@ -577,4 +577,40 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
     expect(text(tree.root)).toContain('What Close Call knows');
     expect(text(tree.root)).toContain('Source code and diffs');
   });
+
+  it('runs Blind challenge mode with ephemeral prediction, evidence-only diagnosis, accessible reveal, randomizer, and reset (zero backend writes)', async () => {
+    await mount();
+    bridge.invoke.mockClear();
+    await click('Holes & exercise');
+    await click('Blind challenge mode');
+
+    // Choose Blind Case #3 (weakened assertion) — before reveal, hidden change title must NOT appear
+    const caseSelect = tree.root.findByProps({ id: 'cc-blind-case' });
+    await act(async () => {
+      caseSelect.props.onChange({ target: { value: 'blind-03' } });
+    });
+    expect(text(tree.root)).toContain('Observed build & replay signals');
+    expect(text(tree.root)).not.toContain('Operation-level assertion weakened to check $60 total only');
+
+    // Make ephemeral prediction
+    const predSelect = tree.root.findByProps({ id: 'cc-blind-prediction' });
+    await act(async () => {
+      predSelect.props.onChange({ target: { value: 'assertion_weakened' } });
+    });
+
+    // Run evidence-only diagnosis
+    await click('Diagnose from evidence');
+    expect(text(tree.root)).toContain('Assertion weakened');
+    expect(text(tree.root)).toContain('Matches your prediction');
+
+    // Reveal hidden change
+    await click('Reveal hidden change');
+    expect(text(tree.root)).toContain('Operation-level assertion weakened to check $60 total only');
+
+    // Reset clears diagnosis & reveal without calling backend
+    await click('Reset round');
+    expect(text(tree.root)).not.toContain('Matches your prediction');
+    await click('Random blind case');
+    expect(bridge.invoke).not.toHaveBeenCalled();
+  });
 });

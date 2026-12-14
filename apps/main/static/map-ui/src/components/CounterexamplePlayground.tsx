@@ -6,8 +6,14 @@ import {
   PLAYGROUND_DOMAINS,
 } from '@close-call/core/sample-exercise';
 import { ScrollTable } from './Feedback.js';
+import { BlindChallengePanel } from './BlindChallengePanel.js';
 
-export function CounterexamplePlayground() {
+export function CounterexamplePlayground({
+  initialMode = 'counterexample',
+}: {
+  initialMode?: 'counterexample' | 'blind';
+} = {}) {
+  const [mode, setMode] = useState<'counterexample' | 'blind'>(initialMode);
   const domains = useMemo(() => getPlaygroundDomainCatalog(), []);
   const [domain, setDomain] = useState<PlaygroundDomain>('payments');
   const spec = PLAYGROUND_DOMAINS[domain];
@@ -58,7 +64,30 @@ export function CounterexamplePlayground() {
   };
 
   return (
-    <section className="cc-panel" aria-label="Interactive counterexample discovery playground">
+    <div>
+      <div className="cc-row" role="group" aria-label="Playground mode" style={{ marginBottom: 10 }}>
+        <button
+          type="button"
+          className={`cc-btn ${mode === 'counterexample' ? 'cc-btn-primary' : ''}`}
+          aria-pressed={mode === 'counterexample'}
+          onClick={() => setMode('counterexample')}
+        >
+          Counterexample discovery
+        </button>
+        <button
+          type="button"
+          className={`cc-btn ${mode === 'blind' ? 'cc-btn-primary' : ''}`}
+          aria-pressed={mode === 'blind'}
+          onClick={() => setMode('blind')}
+        >
+          Blind challenge mode
+        </button>
+      </div>
+
+      {mode === 'blind' ? (
+        <BlindChallengePanel />
+      ) : (
+        <section className="cc-panel" aria-label="Interactive counterexample discovery playground">
       <div className="cc-toolbar">
         <div>
           <h3 className="cc-section-title" style={{ marginBottom: 2 }}>
@@ -265,5 +294,7 @@ export function CounterexamplePlayground() {
         </div>
       ) : null}
     </section>
+      )}
+    </div>
   );
 }
