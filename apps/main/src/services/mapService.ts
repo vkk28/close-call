@@ -15,6 +15,7 @@ import type {
   PathStep,
   PatternTimelineResponse,
   PrivacyInspectionResponse,
+  ProtectionEffectivenessResponse,
   ProtectionStatus,
   UpdateSettingsInput,
 } from '@close-call/contracts';
@@ -23,6 +24,7 @@ import {
   assertTeamOnlyAccess,
   buildPatternTimeline,
   buildPrivacyInspection,
+  buildProtectionEffectiveness,
   computeExcludePersonExposure,
   formatCatcherDisplay,
   USERS_SLICE_ID,
@@ -1114,12 +1116,145 @@ export function createMapService(deps: MapServiceDeps) {
     );
   }
 
+  /**
+   * Package 9: Protection effectiveness follow-up view inside the Defense Map.
+   * Answers "What happened to the lessons we learned?" using strictly batched SQL queries
+   * (zero N+1 queries) after viewer permissions, window filtering, and demo/group rules.
+   */
+  async function getProtectionEffectiveness(
+    viewerAccountId: string,
+    params: {
+      projectId: string;
+      areaId?: string | null;
+      windowDays?: number;
+      excludeDemo?: boolean;
+      nowIso?: string;
+    },
+  ): Promise<ProtectionEffectivenessResponse> {
+    const settings = await getScopedSettings(db, `project:${params.projectId}`);
+    const siteSettings = await getScopedSettings(db, 'site');
+    const windowDays = params.windowDays ?? settings.mapWindowDays;
+    const viewerInTeam = await permissions.isViewerInTeam(
+      viewerAccountId,
+      params.projectId,
+      settings.teamDefinition,
+    );
+
+    const [layers, vectors, areas] = await Promise.all([
+      getLayersForProject(db, params.projectId),
+      getFaultVectorsForProject(db, params.projectId),
+      getAreasForProject(db, params.projectId),
+    ]);
+    const layerKindById = new Map(layers.map((l) => [l.id, l.kind]));
+    const vectorNameById = new Map(vectors.map((v) => [v.id, v.name]));
+    const areaNameById = new Map(areas.map((a) => [a.id, a.name]));
+
+    const { visible, restrictedCount } = await loadVisibleCloseCallsForWindow({
+      viewerAccountId,
+      projectId: params.projectId,
+      areaId: params.areaId,
+      windowDays,
+    });
+
+    const visibleIds = visible.map((cc) => cc.id);
+
+    // Batched query 2: all holes for visible close calls
+    const holeRows = await queryByIds<Record<string, unknown>>(
+      db,
+      `SELECT id, close_call_id, area_id, fault_vector_id, artifact_ref,
+              patched_at, demonstrated_at, observed_at, created_at, is_demo
+       FROM holes WHERE close_call_id IN (:ids)`,
+      visibleIds,
+    );
+    const holeIds = holeRows.map((h) => String(h['id']));
+
+    // Batched query 3 & 4: safeguards+status and evidence for visible holes (zero N+1)
+    const [sgRows, evRows] = await Promise.all([
+      queryByIds<Record<string, unknown>>(
+        db,
+        `SELECT sg.id, sg.hole_id, sg.identifier,
+                ss.status, ss.first_miss_at, ss.last_checked_at
+         FROM safeguards sg
+         LEFT JOIN safeguard_status ss ON ss.safeguard_id = sg.id
+         WHERE sg.hole_id IN (:ids)`,
+        holeIds,
+      ),
+      queryByIds<Record<string, unknown>>(
+        db,
+        `SELECT id, hole_id, safeguard_id, label, provenance, ref, recorded_at
+         FROM evidence
+         WHERE hole_id IN (:ids)`,
+        holeIds,
+      ),
+    ]);
+
+    return buildProtectionEffectiveness({
+      projectId: params.projectId,
+      windowDays,
+      nowIso: params.nowIso,
+      excludeDemo: params.excludeDemo ?? false,
+      viewerInTeam,
+      minGroupSize: siteSettings.crossTeamMinGroupSize,
+      restrictedCount,
+      closeCalls: visible.map((cc) => ({
+        id: cc.id,
+        areaName: cc.areaId ? (areaNameById.get(cc.areaId) ?? null) : null,
+        faultVectorName: cc.faultVectorId ? (vectorNameById.get(cc.faultVectorId) ?? null) : null,
+        consequence: cc.consequence,
+        impactClass: cc.impactClass,
+        saveLayerKind: cc.saveLayerId ? (layerKindById.get(cc.saveLayerId) ?? null) : null,
+        occurredAt: cc.occurredAt,
+        isDemo: cc.isDemo,
+      })),
+      holes: holeRows.map((h) => ({
+        id: String(h['id']),
+        closeCallId: String(h['close_call_id']),
+        areaName: h['area_id'] ? (areaNameById.get(String(h['area_id'])) ?? null) : null,
+        faultVectorName: h['fault_vector_id']
+          ? (vectorNameById.get(String(h['fault_vector_id'])) ?? null)
+          : null,
+        artifactRef: h['artifact_ref'] ? String(h['artifact_ref']) : null,
+        patchedAt: h['patched_at'] ? toIsoUtc(h['patched_at']) : null,
+        demonstratedAt: h['demonstrated_at'] ? toIsoUtc(h['demonstrated_at']) : null,
+        observedAt: h['observed_at'] ? toIsoUtc(h['observed_at']) : null,
+        createdAt: toIsoUtc(h['created_at']),
+        isDemo: Boolean(h['is_demo']),
+      })),
+      safeguards: sgRows.map((s) => ({
+        id: String(s['id']),
+        holeId: String(s['hole_id']),
+        identifier: String(s['identifier']),
+        status: (s['status'] ? String(s['status']) : 'unverified') as ProtectionStatus,
+        firstMissAt: s['first_miss_at'] ? toIsoUtc(s['first_miss_at']) : null,
+        lastCheckedAt: s['last_checked_at'] ? toIsoUtc(s['last_checked_at']) : null,
+      })),
+      evidence: evRows.map((e) => ({
+        id: String(e['id']),
+        holeId: String(e['hole_id']),
+        safeguardId: e['safeguard_id'] ? String(e['safeguard_id']) : null,
+        label: String(e['label']) as 'patched' | 'demonstrated' | 'observed',
+        provenance: String(e['provenance']) as
+          | 'ci_confirmed'
+          | 'attested'
+          | 'owner_confirmed'
+          | 'served'
+          | 'repo_file'
+          | 'reviewer_citation'
+          | 'test_failure'
+          | 'recorded',
+        ref: e['ref'] ? String(e['ref']) : null,
+        recordedAt: toIsoUtc(e['recorded_at']),
+      })),
+    });
+  }
+
   return {
     getDefenseMap,
     getCell,
     getExcludePersonView,
     getPatternTimeline,
     getPrivacyInspection,
+    getProtectionEffectiveness,
     computeAdvisories,
     getGadgetSummary,
     getPageCloseCalls,

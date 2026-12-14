@@ -15,6 +15,7 @@ export * from './evidence/claimCard.js';
 export * from './map/aggregate.js';
 export * from './map/dependencies.js';
 export * from './map/timeline.js';
+export * from './map/effectiveness.js';
 export * from './exposure/citations.js';
 export * from './exposure/assemble.js';
 export * from './exposure/contrast.js';

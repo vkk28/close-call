@@ -8,6 +8,7 @@ import { CellDrillDown } from './components/CellDrillDown.js';
 import { HoleDetailView, type HoleSection } from './components/HoleDetailView.js';
 import { CallbacksView } from './components/CallbacksView.js';
 import { PatternTimelineView } from './components/PatternTimelineView.js';
+import { ProtectionEffectivenessView } from './components/ProtectionEffectivenessView.js';
 import { IntelligenceView } from './components/IntelligenceView.js';
 import { OnboardingAndPrivacyView, WelcomeHero } from './components/OnboardingAndPrivacyView.js';
 import { RetryNotice, ScrollTable } from './components/Feedback.js';
@@ -33,7 +34,7 @@ export function App() {
   const context = useRequest(currentProject);
   const projectId = context.data;
   const [tab, setTab] = useState<ActiveTab>('map');
-  const [viewMode, setViewMode] = useState<'svg' | 'table'>('svg');
+  const [viewMode, setViewMode] = useState<'svg' | 'table' | 'effectiveness'>('svg');
   const [windowDays, setWindowDays] = useState(90);
   const [focusedVectorId, setFocusedVectorId] = useState<string | null>(null);
   const [selection, setSelection] = useState<{ layerId: string; faultVectorId: string } | null>(
@@ -358,6 +359,14 @@ export function App() {
                       >
                         Table view
                       </button>
+                      <button
+                        type="button"
+                        className={`cc-btn ${viewMode === 'effectiveness' ? 'cc-btn-primary' : ''}`}
+                        aria-pressed={viewMode === 'effectiveness'}
+                        onClick={() => setViewMode('effectiveness')}
+                      >
+                        Protection effectiveness
+                      </button>
                     </div>
                   </div>
 
@@ -375,6 +384,12 @@ export function App() {
                       focusedVectorId={focusedVectorId}
                       onFocusVector={setFocusedVectorId}
                       onSelectCell={handleSelectCell}
+                    />
+                  ) : viewMode === 'effectiveness' ? (
+                    <ProtectionEffectivenessView
+                      projectId={projectId ?? null}
+                      windowDays={windowDays}
+                      onOpenHole={openHole}
                     />
                   ) : (
                     <ScrollTable label="Defense map, passed / reached and current protection">

@@ -248,6 +248,7 @@ export function createViewerAccess(db: DbClient, permissions: PermissionGate, vi
       case 'getExcludePersonView':
       case 'getPatternTimeline':
       case 'getPrivacyInspection':
+      case 'getProtectionEffectiveness':
       case 'getDependencyIntelligence':
       case 'getDecisionDriftEvents':
       case 'getProjectRealtimeToken':

@@ -613,4 +613,88 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
     await click('Random blind case');
     expect(bridge.invoke).not.toHaveBeenCalled();
   });
+
+  it('renders Protection effectiveness follow-up inside the Defense Map and links rows to hole actions', async () => {
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === 'getDefenseMap') return map;
+      if (name === 'getProtectionEffectiveness') {
+        return {
+          projectId: 'TEST',
+          windowDays: 90,
+          demoExcluded: false,
+          hasDemoData: true,
+          restrictedCount: 0,
+          nonExclusiveNote:
+            'Distinct close calls, distinct safeguards, and distinct catches use separate units.',
+          measures: [
+            {
+              key: 'confirmed_close_calls',
+              label: 'Confirmed close calls',
+              count: 14,
+              denominator: null,
+              unit: 'distinct confirmed close calls',
+              note: 'Confirmed non-minor near misses.',
+            },
+            {
+              key: 'current_losses',
+              label: 'Current losses',
+              count: 1,
+              denominator: 3,
+              unit: 'distinct safeguards',
+              note: 'Currently protection_lost.',
+            },
+          ],
+          recurringHumanDependentPatterns: [
+            {
+              areaName: 'payment-client',
+              faultVectorName: 'Retry idempotency',
+              closeCallCount: 4,
+              humanStopCount: 4,
+              automatedStopCount: 0,
+              suppressed: false,
+              suppressionNotice: null,
+            },
+          ],
+          rows: [
+            {
+              rowId: 'sg:1',
+              closeCallId: 'cc1',
+              holeId: hole.id,
+              safeguardId: 'sg1',
+              areaName: 'payment-client',
+              faultVectorName: 'Retry idempotency',
+              consequence: 'Duplicate payment capture on retry',
+              safeguardIdentifier: 'tests.test_operations::test_retry',
+              artifactRef: 'CCBILL-204',
+              historicalMilestones: {
+                patched: true,
+                demonstrated: true,
+                observed: false,
+                observedCatchCount: 0,
+              },
+              currentStatus: 'protection_lost',
+              unresolvedGapAgeDays: 5,
+              recommendedAction: 'repair',
+              recommendedActionLabel: 'Repair',
+              isDemo: true,
+            },
+          ],
+        };
+      }
+      if (name === 'getHole') return hole;
+      if (name === 'getRecordedRuns') return [];
+      if (name === 'investigateProtectionLoss') return null;
+      return [];
+    });
+
+    await mount();
+    await click('Protection effectiveness');
+    expect(text(tree.root)).toContain('What happened to the lessons we learned?');
+    expect(text(tree.root)).toContain('distinct confirmed close calls');
+    expect(text(tree.root)).toContain('Recurring patterns dependent on human intervention');
+    expect(text(tree.root)).toContain('tests.test_operations::test_retry');
+
+    await click('Repair');
+    expect(bridge.invoke).toHaveBeenCalledWith('getHole', { holeId: hole.id });
+  });
 });

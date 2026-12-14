@@ -474,6 +474,15 @@ function createResolverMap(): Record<string, ResolverFn> {
       const { mapService } = buildServices();
       return mapService.getPrivacyInspection(viewer, String(payload['projectId'] ?? ''));
     },
+    getProtectionEffectiveness: async (viewer, payload) => {
+      const { mapService } = buildServices();
+      return mapService.getProtectionEffectiveness(viewer, {
+        projectId: String(payload['projectId'] ?? ''),
+        areaId: payload['areaId'] ? String(payload['areaId']) : null,
+        windowDays: typeof payload['windowDays'] === 'number' ? payload['windowDays'] : undefined,
+        excludeDemo: Boolean(payload['excludeDemo']),
+      });
+    },
     getDependencyIntelligence: async (viewer, payload) => {
       const { strategy } = buildServices();
       return strategy.getDependencyIntelligence(viewer, String(payload['projectId'] ?? ''));

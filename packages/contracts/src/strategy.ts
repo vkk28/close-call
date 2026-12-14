@@ -394,5 +394,78 @@ export const BlindObservableEvidenceSchema = z.object({
 });
 export type BlindObservableEvidence = z.infer<typeof BlindObservableEvidenceSchema>;
 
+// ── Package 9: Protection Effectiveness inside the Defense Map ──
+
+export const EffectivenessMeasureSchema = z.object({
+  key: z.enum([
+    'confirmed_close_calls',
+    'safeguards_introduced',
+    'independently_demonstrated',
+    'subsequent_observed_catches',
+    'current_losses',
+    'awaiting_revalidation',
+    'unverified_lessons',
+  ]),
+  label: z.string(),
+  count: z.number().int().min(0),
+  denominator: z.number().int().min(0).nullable(),
+  unit: z.string(),
+  note: z.string(),
+});
+export type EffectivenessMeasure = z.infer<typeof EffectivenessMeasureSchema>;
+
+export const EffectivenessActionSchema = z.enum(['inspect', 'verify', 'repair', 'revalidate']);
+export type EffectivenessAction = z.infer<typeof EffectivenessActionSchema>;
+
+export const EffectivenessSafeguardRowSchema = z.object({
+  rowId: z.string(),
+  closeCallId: z.string(),
+  holeId: z.string().nullable(),
+  safeguardId: z.string().nullable(),
+  areaName: z.string(),
+  faultVectorName: z.string(),
+  consequence: z.string(),
+  safeguardIdentifier: z.string().nullable(),
+  artifactRef: z.string().nullable(),
+  historicalMilestones: z.object({
+    patched: z.boolean(),
+    demonstrated: z.boolean(),
+    observed: z.boolean(),
+    observedCatchCount: z.number().int().min(0),
+  }),
+  currentStatus: ProtectionStatusSchema,
+  unresolvedGapAgeDays: z.number().int().min(0).nullable(),
+  recommendedAction: EffectivenessActionSchema,
+  recommendedActionLabel: z.string(),
+  isDemo: z.boolean(),
+});
+export type EffectivenessSafeguardRow = z.infer<typeof EffectivenessSafeguardRowSchema>;
+
+export const HumanDependentPatternSchema = z.object({
+  areaName: z.string(),
+  faultVectorName: z.string(),
+  closeCallCount: z.number().int().min(0),
+  humanStopCount: z.number().int().min(0),
+  automatedStopCount: z.number().int().min(0),
+  suppressed: z.boolean(),
+  suppressionNotice: z.string().nullable(),
+});
+export type HumanDependentPattern = z.infer<typeof HumanDependentPatternSchema>;
+
+export const ProtectionEffectivenessResponseSchema = z.object({
+  projectId: z.string(),
+  windowDays: z.number().int().min(1),
+  demoExcluded: z.boolean(),
+  hasDemoData: z.boolean(),
+  restrictedCount: z.number().int().min(0),
+  nonExclusiveNote: z.string(),
+  measures: z.array(EffectivenessMeasureSchema),
+  recurringHumanDependentPatterns: z.array(HumanDependentPatternSchema),
+  rows: z.array(EffectivenessSafeguardRowSchema),
+});
+export type ProtectionEffectivenessResponse = z.infer<
+  typeof ProtectionEffectivenessResponseSchema
+>;
+
 // Re-export helper type used by callers
 export type ProvenanceKind = z.infer<typeof EvidenceProvenanceSchema>;
