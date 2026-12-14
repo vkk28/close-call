@@ -7,10 +7,16 @@ import { ScrollTable } from './Feedback.js';
 interface Props {
   hole: HoleDetail;
   runs: RecordedRun[];
+  readOnlySample?: boolean;
   onRepairCreated?: () => void;
 }
 
-export function ProtectionLossInvestigationView({ hole, runs, onRepairCreated }: Props) {
+export function ProtectionLossInvestigationView({
+  hole,
+  runs,
+  readOnlySample = false,
+  onRepairCreated,
+}: Props) {
   const [creating, setCreating] = useState(false);
   const [repairResult, setRepairResult] = useState<string | null>(null);
   const [repairError, setRepairError] = useState(false);
@@ -48,7 +54,7 @@ export function ProtectionLossInvestigationView({ hole, runs, onRepairCreated }:
   }, [hole, runs]);
 
   const handleCreateRepair = async () => {
-    if (creating) return;
+    if (readOnlySample || creating) return;
     setCreating(true);
     setRepairError(false);
     setRepairResult(null);
@@ -186,7 +192,7 @@ export function ProtectionLossInvestigationView({ hole, runs, onRepairCreated }:
       </ScrollTable>
 
       <div className="cc-row" style={{ marginTop: 8 }}>
-        {!hole.isDemo ? (
+        {!readOnlySample && !hole.isDemo ? (
           <button
             type="button"
             className="cc-btn cc-btn-primary"
@@ -197,7 +203,8 @@ export function ProtectionLossInvestigationView({ hole, runs, onRepairCreated }:
           </button>
         ) : (
           <span className="cc-muted">
-            Demo repair work item: <code>{hole.artifactRef ?? 'CCBILL-204'}</code>
+            {readOnlySample ? 'Read-only sample repair artifact:' : 'Demo repair work item:'}{' '}
+            <code>{hole.artifactRef ?? 'CCBILL-204'}</code>
           </span>
         )}
         {repairResult ? <span role="status">{repairResult}</span> : null}

@@ -191,7 +191,7 @@ export const SAMPLE_MAP_MODEL: MapModel = {
       faultVectorName: 'Retry idempotency',
       headline: 'payment-client · Retry idempotency protection lost in the normal build',
       reason:
-        'Two builds passed the same four tests, yet the weakened assertion checks only the $60 total — letting duplicate capture A, A pass undetected.',
+        'Two builds passed the same four tests, yet the weakened assertion checks only the $60 total — letting duplicate capture A, A ($30 + $30 = $60, dropping shipment B) pass as if it were A, B ($30 + $30 = $60).',
       lastPassAt: '2026-11-12T09:00:00.000Z',
       firstMissAt: '2026-12-08T14:20:00.000Z',
       repairArtifactRef: 'SAMPLE-204',
@@ -509,7 +509,8 @@ export const SAMPLE_RECORDED_RUNS: RecordedRunsResponse = {
         corrected: { outcome: 'pass', failedTests: [] },
       },
       result: 'miss',
-      reason: 'Assertion weakened: all 4 tests still ran and passed, yet original defect A, A ($60) passed.',
+      reason:
+        'Assertion weakened: all 4 tests still ran and passed, yet checking only the $60 total let duplicate capture A, A ($30 + $30, dropping shipment B) pass as if it were A, B ($30 + $30).',
       isDemo: true,
     },
     {
@@ -539,7 +540,8 @@ export const SAMPLE_RECORDED_RUNS: RecordedRunsResponse = {
         corrected: { outcome: 'pass', failedTests: [] },
       },
       result: 'pass',
-      reason: 'Restoring per-operation assertions rejected both bad versions without adding Observed credit.',
+      reason:
+        'Restoring per-operation assertions rejected both bad versions (Demonstrated) without adding Observed credit, which requires a later distinct catch in ordinary work.',
       isDemo: true,
     },
   ],

@@ -244,7 +244,11 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                     {cb.faultVectorName ? (
                       <span className="cc-lozenge">{cb.faultVectorName}</span>
                     ) : null}
-                    {cb.isDemo ? <span className="cc-lozenge">Demo data</span> : null}
+                    {cb.isDemo ? (
+                      <span className="cc-lozenge">
+                        {readOnlySample ? 'Read-only sample' : 'Demo data'}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="cc-row">
                     {readOnlySample ? (
@@ -306,7 +310,8 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                           <span className="cc-lozenge cc-lozenge-warning">Needs recheck</span>
                         ) : null}
                       </div>
-                      {check.isDraft &&
+                      {!readOnlySample &&
+                      check.isDraft &&
                       check.status === 'done' &&
                       !isRunning &&
                       !check.needsRecheck &&
@@ -505,7 +510,7 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                         </span>
                       </div>
                       <PairExamples pair={cb.contrastPair} />
-                      {cb.contrastPair.status === 'proposed' ? (
+                      {!readOnlySample && cb.contrastPair.status === 'proposed' ? (
                         <button
                           type="button"
                           className="cc-btn cc-btn-primary"
@@ -548,7 +553,7 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                     {d.isDemo ? <span className="cc-lozenge">Demo data</span> : null}
                     <strong>{d.areaName ?? 'Shared area'}</strong>
                   </div>
-                  {d.status === 'draft' ? (
+                  {!readOnlySample && d.status === 'draft' ? (
                     <button
                       type="button"
                       className="cc-btn cc-btn-primary"

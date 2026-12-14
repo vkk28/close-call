@@ -175,7 +175,9 @@ export function HoleDetailView({
         <button type="button" className="cc-btn" onClick={onBack}>
           Back to defense map
         </button>
-        {hole?.isDemo ? <span className="cc-lozenge">Demo data</span> : null}
+        {hole?.isDemo ? (
+          <span className="cc-lozenge">{readOnlySample ? 'Read-only sample' : 'Demo data'}</span>
+        ) : null}
       </div>
 
       {error ? (
@@ -313,7 +315,7 @@ export function HoleDetailView({
                   </span>
                   {d.confirmedBy ? (
                     <span className="cc-muted">Confirmed</span>
-                  ) : d.outcome === 'demonstrated' ? (
+                  ) : !readOnlySample && d.outcome === 'demonstrated' ? (
                     <button
                       type="button"
                       className="cc-btn cc-btn-primary"
@@ -548,6 +550,7 @@ function ReplayHistory({
       <ProtectionLossInvestigationView
         hole={hole}
         runs={runs}
+        readOnlySample={readOnlySample}
         onRepairCreated={onRepairCreated}
       />
       <div className="cc-panel">
@@ -574,8 +577,10 @@ function ReplayHistory({
           </div>
         ) : null}
         <p className="cc-muted">
-          A passing replay rejects both flawed versions and accepts the corrected version. Expand a
-          test count to see the exact selection.
+          A passing replay rejects both flawed versions and accepts the corrected version. Restoring
+          a safeguard clears protection lost (Demonstrated) without granting Observed credit, which
+          is reserved for a later, distinct change caught in ordinary work. Expand a test count to
+          see the exact selection.
         </p>
         <ScrollTable label="Recorded replay results">
           <thead>

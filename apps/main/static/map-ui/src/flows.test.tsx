@@ -789,4 +789,188 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
     await click('Exit example workspace');
     expect(text(tree.root)).toContain('Welcome to Close Call');
   });
+
+  it('isolates sample mode when entered during a pending live request or active Realtime subscription, ignoring late callbacks and returning cleanly to live data', async () => {
+    vi.useFakeTimers();
+    let resolveLiveMap!: (value: MapModel) => void;
+    let resolveRealtimeToken!: (value: { channel: string; realtimeToken: string | null }) => void;
+    let realtimeNotify: ((event?: unknown) => void) | null = null;
+    const unsubscribe = vi.fn(async () => undefined);
+
+    bridge.realtime.subscribeGlobal.mockImplementation(
+      async (_channel: string, cb: (event?: unknown) => void) => {
+        realtimeNotify = cb;
+        return { unsubscribe };
+      },
+    );
+
+    // 1. Mount while getDefenseMap is slow/pending; verify slow-startup notice after 3s
+    bridge.invoke.mockImplementation((name: string) => {
+      if (name === 'getDefenseMap') {
+        return new Promise<MapModel>((resolve) => {
+          resolveLiveMap = resolve;
+        });
+      }
+      if (name === 'getProjectRealtimeToken') {
+        return new Promise((resolve) => {
+          resolveRealtimeToken = resolve;
+        });
+      }
+      throw new Error(`Unexpected live call: ${name}`);
+    });
+
+    await mount();
+    expect(text(tree.root)).toContain('Loading defense map...');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3100);
+    });
+    expect(text(tree.root)).toContain('first-time setup');
+
+    // Enter sample mode WHILE getDefenseMap is still pending
+    bridge.invoke.mockClear();
+    await click('Explore a complete example');
+    expect(text(tree.root)).toContain('Read-only example workspace');
+    expect(text(tree.root)).toContain('EXAMPLE-BILL');
+
+    // Late resolution of the pending live map MUST NOT overwrite sample mode or trigger calls
+    await act(async () => {
+      resolveLiveMap(map);
+    });
+    expect(text(tree.root)).toContain('EXAMPLE-BILL');
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(bridge.realtime.subscribeGlobal).not.toHaveBeenCalled();
+
+    // Verify sample wording covers $60 totals, Refunds shipment B rejection, and no Observed credit on restoration
+    await click('Compare runs');
+    const compareText = text(tree.root);
+    expect(compareText).toContain('$30 + $30');
+    expect(compareText).toContain('without granting Observed credit');
+    await click('Callbacks');
+    expect(text(tree.root)).toContain('conflicts with Refunds split shipments');
+    expect(text(tree.root)).toContain('shipment B');
+    expect(bridge.invoke).not.toHaveBeenCalled();
+
+    // 2. Exit sample mode -> returns cleanly to live project and loads live map
+    const liveHandlers = async (name: string) => {
+      if (name === 'getDefenseMap') return map;
+      if (name === 'getProjectRealtimeToken') {
+        return { channel: 'cc-project-TEST', realtimeToken: 'tok-live' };
+      }
+      if (name === 'getReadinessStatus') {
+        return { hasDemoData: false, hasRealRecords: false, capabilities: [] };
+      }
+      if (name === 'getPrivacyInspection') {
+        return {
+          viewerInTeam: true,
+          accessibleSourcesCount: 0,
+          restrictedSourcesCount: 0,
+          deidentifiedLessonsCount: 0,
+          viewerAccessSummary: 'Live project',
+          rows: [],
+        };
+      }
+      return [];
+    };
+    bridge.invoke.mockImplementation(liveHandlers);
+    await click('Exit example workspace');
+    expect(text(tree.root)).not.toContain('EXAMPLE-BILL');
+    expect(bridge.invoke).toHaveBeenCalledWith('getDefenseMap', {
+      projectId: 'TEST',
+      windowDays: 90,
+    });
+
+    // Enable live updates (attaches Realtime subscription)
+    await click('Follow live updates');
+    expect(bridge.realtime.subscribeGlobal).toHaveBeenCalledTimes(1);
+    expect(realtimeNotify).toBeTruthy();
+
+    // Switch to Quick start & privacy and enter sample mode -> MUST unsubscribe Realtime immediately
+    await click('Quick start & privacy');
+    bridge.invoke.mockClear();
+    await click('Explore a complete example');
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+
+    // Late Realtime notification after entering sample mode MUST NOT call getDefenseMap
+    await act(async () => {
+      realtimeNotify?.({ kind: 'safeguard_status' });
+    });
+    expect(bridge.invoke).not.toHaveBeenCalled();
+
+    // 3. Test entering sample mode while getProjectRealtimeToken itself is still pending
+    bridge.invoke.mockImplementation((name: string) => {
+      if (name === 'getProjectRealtimeToken') {
+        return new Promise((resolve) => {
+          resolveRealtimeToken = resolve;
+        });
+      }
+      return liveHandlers(name);
+    });
+    await click('Exit example workspace');
+    await click('Follow live updates');
+    await click('Quick start & privacy');
+    bridge.realtime.subscribeGlobal.mockClear();
+    bridge.invoke.mockClear();
+    await click('Explore a complete example');
+    await act(async () => {
+      resolveRealtimeToken({ channel: 'cc-project-TEST', realtimeToken: 'late-tok' });
+    });
+    expect(bridge.realtime.subscribeGlobal).not.toHaveBeenCalled();
+    expect(bridge.invoke).not.toHaveBeenCalled();
+  });
+
+  it('unsubscribes CallbacksView Realtime and hides mutation buttons when toggled into readOnlySample mode', async () => {
+    const running = structuredClone(inbox);
+    const check = running.callbacks[0]!.exposureCheck!;
+    check.status = 'running';
+    let realtimeNotify: ((event?: unknown) => void) | null = null;
+    const unsubscribe = vi.fn(async () => undefined);
+    bridge.realtime.subscribeGlobal.mockImplementation(
+      async (_channel: string, cb: (event?: unknown) => void) => {
+        realtimeNotify = cb;
+        return { unsubscribe };
+      },
+    );
+    await mount(<CallbacksView projectId="CCREF" />);
+    bridge.invoke
+      .mockResolvedValueOnce({ checkId: check.id, jobId: 'job-iso', channel: 'cc-job-iso' })
+      .mockResolvedValueOnce(running);
+    await click('Assess our exposure');
+    expect(bridge.realtime.subscribeGlobal).toHaveBeenCalledTimes(1);
+
+    bridge.invoke.mockClear();
+    await act(async () => {
+      (tree as unknown as { update: (el: React.ReactElement) => void }).update(
+        <CallbacksView
+          projectId="EXAMPLE-REFUNDS"
+          readOnlySample
+          sampleData={{ inbox, drafts: [], pendingPairs: [] }}
+        />,
+      );
+    });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+
+    // Late Realtime push after toggling to read-only sample mode MUST NOT invoke backend
+    await act(async () => {
+      realtimeNotify?.(JSON.stringify({ jobId: 'job-iso', status: 'done' }));
+    });
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(findButton('Confirm assessment')).toBeUndefined();
+    expect(findButton('Assess our exposure')).toBeUndefined();
+  });
+
+  it('shows actionable cold-start recovery guidance without raw DB errors when initial map load fails', async () => {
+    bridge.invoke.mockRejectedValueOnce(new Error('SQL_ERROR: Table close_calls does not exist'));
+    await mount();
+    const out = text(tree.root);
+    expect(out).toContain('first-time database setup may still be finishing');
+    expect(out).not.toContain('SQL_ERROR');
+    expect(out).not.toContain('does not exist');
+    expect(findButton('Try again')).toBeDefined();
+    expect(findButton('Explore a complete example')).toBeDefined();
+
+    // Retry recovers cleanly once initialization completes
+    bridge.invoke.mockResolvedValueOnce(map);
+    await click('Try again');
+    expect(text(tree.root)).toContain('Recorded close calls');
+  });
 });

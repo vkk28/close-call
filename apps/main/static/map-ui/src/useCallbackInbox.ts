@@ -14,6 +14,7 @@ export function useCallbackInbox(projectId: string, enabled = true) {
   const fetching = useRef(false);
 
   const refresh = useCallback(async () => {
+    if (!enabled) return;
     const id = ++request.current;
     fetching.current = true;
     try {
@@ -39,10 +40,16 @@ export function useCallbackInbox(projectId: string, enabled = true) {
     } finally {
       if (id === request.current) fetching.current = false;
     }
-  }, [projectId]);
+  }, [projectId, enabled]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      request.current++;
+      fetching.current = false;
+      setActive(null);
+      setTimedOut(false);
+      return;
+    }
     void refresh();
     return () => {
       request.current++;
@@ -78,7 +85,7 @@ export function useCallbackInbox(projectId: string, enabled = true) {
   }, [running, refresh, timedOut]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!enabled || !active) return;
     let disposed = false;
     let unsubscribe: (() => Promise<void>) | undefined;
     void realtime
@@ -109,7 +116,7 @@ export function useCallbackInbox(projectId: string, enabled = true) {
       disposed = true;
       void unsubscribe?.().catch(() => undefined);
     };
-  }, [active, refresh]);
+  }, [enabled, active, refresh]);
 
   return { inbox, failed, runningRecipientId: active?.recipientId, timedOut, refresh, setActive };
 }
