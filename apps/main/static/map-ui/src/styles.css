@@ -51,6 +51,7 @@ body {
 
 .cc-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   border-bottom: 2px solid var(--ds-border, GrayText);
   margin-bottom: 16px;
@@ -83,6 +84,8 @@ body {
 .cc-btn:focus-visible,
 .cc-select:focus-visible,
 .cc-input:focus-visible,
+.cc-textarea:focus-visible,
+input:focus-visible,
 .cc-svg-cell:focus-visible {
   outline: 2px solid var(--ds-border-focused, Highlight);
   outline-offset: 2px;
@@ -292,7 +295,7 @@ body {
 
 .cc-split {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 16px;
 }
 

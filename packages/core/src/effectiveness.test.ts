@@ -362,4 +362,160 @@ describe('Package 9 — Protection effectiveness aggregation engine', () => {
     expect(res.measures.find((m) => m.key === 'confirmed_close_calls')?.count).toBe(500);
     expect(res.measures.find((m) => m.key === 'current_losses')?.count).toBe(40);
   });
+
+  it('handles hole-level evidence propagation, orphan records, demo inclusion, invalid dates, and pattern sorting', () => {
+    const res = buildProtectionEffectiveness({
+      projectId: 'EDGE',
+      windowDays: 30,
+      closeCalls: [
+        {
+          id: 'ccA',
+          areaName: null,
+          faultVectorName: null,
+          consequence: 'Retry issue A',
+          impactClass: 'money',
+          saveLayerKind: 'operational',
+          occurredAt: 'not-a-date',
+          isDemo: true,
+        },
+        {
+          id: 'ccB',
+          areaName: null,
+          faultVectorName: null,
+          consequence: 'Retry issue B',
+          impactClass: 'money',
+          saveLayerKind: 'human',
+          occurredAt: '2026-12-01T00:00:00Z',
+          isDemo: false,
+        },
+        {
+          id: 'ccC',
+          areaName: 'alpha',
+          faultVectorName: 'Timeout',
+          consequence: 'Alpha timeout 1',
+          impactClass: 'money',
+          saveLayerKind: 'human',
+          occurredAt: '2026-12-02T00:00:00Z',
+          isDemo: false,
+        },
+        {
+          id: 'ccD',
+          areaName: 'alpha',
+          faultVectorName: 'Timeout',
+          consequence: 'Alpha timeout 2',
+          impactClass: 'money',
+          saveLayerKind: 'human',
+          occurredAt: '2026-12-03T00:00:00Z',
+          isDemo: false,
+        },
+        {
+          id: 'ccE',
+          areaName: 'ai-checked',
+          faultVectorName: 'Null',
+          consequence: 'Caught by AI',
+          impactClass: 'money',
+          saveLayerKind: 'ai',
+          occurredAt: '2026-12-04T00:00:00Z',
+          isDemo: false,
+        },
+      ],
+      holes: [
+        {
+          id: 'hA',
+          closeCallId: 'ccA',
+          areaName: null,
+          faultVectorName: null,
+          artifactRef: null,
+          patchedAt: null,
+          demonstratedAt: null,
+          observedAt: null,
+          createdAt: 'not-a-date',
+          isDemo: true,
+        },
+        {
+          id: 'hB',
+          closeCallId: 'ccB',
+          areaName: null,
+          faultVectorName: null,
+          artifactRef: null,
+          patchedAt: null,
+          demonstratedAt: null,
+          observedAt: null,
+          createdAt: '',
+          isDemo: false,
+        },
+        {
+          id: 'h_orphan',
+          closeCallId: 'cc_missing',
+          areaName: 'orphan',
+          faultVectorName: 'orphan',
+          artifactRef: null,
+          patchedAt: null,
+          demonstratedAt: null,
+          observedAt: null,
+          createdAt: '2026-12-01T00:00:00Z',
+          isDemo: false,
+        },
+      ],
+      safeguards: [
+        {
+          id: 'sgA',
+          holeId: 'hA',
+          identifier: 'test_a',
+          status: 'inconclusive',
+          firstMissAt: null,
+          lastCheckedAt: null,
+        },
+        {
+          id: 'sg_orphan',
+          holeId: 'h_missing',
+          identifier: 'orphan',
+          status: 'unverified',
+          firstMissAt: null,
+          lastCheckedAt: null,
+        },
+      ],
+      evidence: [
+        {
+          id: 'ev_orphan',
+          holeId: 'h_missing',
+          safeguardId: 'sg_orphan',
+          label: 'patched',
+          provenance: 'owner_confirmed',
+          ref: null,
+          recordedAt: '2026-12-02T00:00:00Z',
+        },
+        {
+          id: 'ev_demo_hole_level',
+          holeId: 'hA',
+          safeguardId: null,
+          label: 'demonstrated',
+          provenance: 'attested',
+          ref: 'drill:1',
+          recordedAt: '2026-12-02T00:00:00Z',
+        },
+        {
+          id: 'ev_patch_sg',
+          holeId: 'hA',
+          safeguardId: 'sgA',
+          label: 'patched',
+          provenance: 'owner_confirmed',
+          ref: 'EDGE-1',
+          recordedAt: '2026-12-02T00:00:00Z',
+        },
+      ],
+    });
+
+    expect(res.hasDemoData).toBe(true);
+    expect(res.rows.map((r) => r.rowId)).toEqual(['sg:sgA', 'hole:hB']);
+    expect(res.rows[0]?.recommendedAction).toBe('revalidate');
+    expect(res.rows[0]?.historicalMilestones).toMatchObject({ patched: true, demonstrated: true });
+    expect(res.rows[0]?.unresolvedGapAgeDays).toBeNull();
+    expect(res.rows[1]?.areaName).toBe('Unassigned area');
+    expect(res.rows[1]?.faultVectorName).toBe('Defense gap');
+    expect(res.recurringHumanDependentPatterns.map((p) => p.areaName)).toEqual([
+      'alpha',
+      'Unassigned area',
+    ]);
+  });
 });
