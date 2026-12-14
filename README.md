@@ -1,3 +1,7 @@
+<p>
+  <img src="docs/assets/close-call-logo.png" alt="Close Call logo" width="64" height="64" />
+</p>
+
 # Close Call
 
 Two builds are green. Both run and pass the **same four tests**. Yet the second build silently lets a **duplicate payment capture** reach production — because a weakened assertion checked only the `$60` total (`A, A`) instead of the distinct `$30` shipments (`A, B`).

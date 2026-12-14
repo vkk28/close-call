@@ -33,7 +33,7 @@ modules:
         function: fn-resolver
       render: native
       title: Close Call
-      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      icon: resource:app-assets;close-call-logo.png
 
   jira:issueContext:
     - key: cc-issue-context
@@ -43,6 +43,7 @@ modules:
       render: native
       title: Close Call
       label: Close Call
+      icon: resource:app-assets;close-call-logo.png
 
   jira:projectPage:
     - key: cc-project-page
@@ -50,6 +51,7 @@ modules:
       resolver:
         function: fn-resolver
       title: Close Call
+      icon: resource:app-assets;close-call-logo.png
       layout: basic
 
   jira:globalPage:
@@ -59,12 +61,13 @@ modules:
         function: fn-resolver
       render: native
       title: Close Call
+      icon: resource:app-assets;close-call-logo.png
 
   jira:dashboardGadget:
     - key: cc-dashboard-gadget
       title: Close Call defense summary
       description: Counts of recorded close calls, open holes, and lost-protection alerts.
-      thumbnail: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      thumbnail: resource:app-assets;close-call-logo.png
       resource: ui-dashboard-gadget
       resolver:
         function: fn-resolver
@@ -82,6 +85,7 @@ modules:
       render: native
       title: Close Call Defense Summary
       description: Embeds a project defense map summary or design checklist in Confluence.
+      icon: resource:app-assets;close-call-logo.png
 
   confluence:contentBylineItem:
     - key: cc-confluence-byline
@@ -91,6 +95,7 @@ modules:
       render: native
       title: Close Calls
       tooltip: View close calls linked to this page
+      icon: resource:app-assets;close-call-logo.png
 
   trigger:
     - key: on-jira-comment
@@ -602,6 +607,8 @@ resources:
     path: src/frontend/confluence-macro.tsx
   - key: ui-confluence-byline
     path: src/frontend/confluence-byline.tsx
+  - key: app-assets
+    path: static/assets
 
 permissions:
   scopes:
