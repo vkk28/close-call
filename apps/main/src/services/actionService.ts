@@ -739,15 +739,32 @@ export function createActionService(deps: ActionServiceDeps) {
         visibleCcIds,
       );
       for (const pair of acceptedPairs.slice(0, 3)) {
+        const examples = parseJsonCol<Array<{ label?: string; sequence?: string[]; expected?: string[] }>>(
+          pair.examples,
+          [],
+        );
+        const allowsMultipleDistinctOps = examples.some(
+          (ex) => Array.isArray(ex.expected) && new Set(ex.expected).size >= 2,
+        );
+        const proposedCapsPerOrder =
+          Boolean(input.proposedChange) &&
+          /\b(?:one|single|max(?:imum)?\s+1|at\s+most\s+one)\b[\w\s-]{0,30}\b(?:per\s+order)\b/i.test(
+            input.proposedChange!,
+          );
+        const proposalConflicts = proposedCapsPerOrder && allowsMultipleDistinctOps;
         findings.push({
-          topic: 'Approved cross-team behavioral exception',
+          topic: proposalConflicts
+            ? 'Proposed change conflicts with approved cross-team exception'
+            : 'Approved cross-team behavioral exception',
           severity: 'exception_conflict',
-          summary:
-            pair.rationale_shared ??
-            'An approved cross-team exception requires preserving legitimate distinct operations while rejecting duplicates.',
+          summary: proposalConflicts
+            ? `Proposed restriction ("${input.proposedChange}") would block a documented legitimate exception: ${pair.rationale_shared ?? 'multiple distinct authorized operations on the same order must succeed.'}`
+            : (pair.rationale_shared ??
+              'An approved cross-team exception requires preserving legitimate distinct operations while rejecting duplicates.'),
           sources: [`contrast_pair:${pair.id}`],
-          recommendedNextStep:
-            'Verify both the duplicate-rejection case and the legitimate-exception case in your challenge run.',
+          recommendedNextStep: proposalConflicts
+            ? 'Replace the per-order limit with per-operation deduplication (allow distinct authorized shipments while deduplicating retries of the same operation) and verify both contrast-pair cases.'
+            : 'Verify both the duplicate-rejection case and the legitimate-exception case in your challenge run.',
         });
       }
     }
@@ -859,8 +876,16 @@ export function createActionService(deps: ActionServiceDeps) {
       onlyProblems: false,
     });
     const permittedProt = await access(viewerAccountId).filterHoles(allProt);
+    const statusPriority: Record<ProtectionStatus, number> = {
+      protection_lost: 0,
+      needs_recheck: 1,
+      inconclusive: 2,
+      unverified: 3,
+      protected: 4,
+    };
     const currentVerificationStatus = permittedProt
       .filter((s) => visibleHoleIds.size === 0 || visibleHoleIds.has(s.holeId))
+      .sort((a, b) => statusPriority[a.status] - statusPriority[b.status])
       .slice(0, 10);
 
     // Derive smallest known counterexample from domain context (retry/payment, inventory, or scheduling)

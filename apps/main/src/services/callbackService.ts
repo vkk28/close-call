@@ -106,11 +106,14 @@ export function createCallbackService(deps: CallbackServiceDeps) {
         issueAri: `ari:cloud:jira::issue/${params.sourceIssueId}`,
         sourceProjectKey: params.sourceProjectId,
         persistedQueryKey: settings.graphSharedRepoQueryKey,
+        canAccessProject: (projectKey) => access(params.viewerAccountId).canBrowse(projectKey),
       });
       if (graphRes.ok && graphRes.data) {
         for (const m of graphRes.data) {
+          // Defense-in-depth: never surface or suggest projects inaccessible to the invoking viewer.
+          if (!(await access(params.viewerAccountId).canBrowse(m.projectKey))) continue;
           const cur = recipientMatches.get(m.projectKey) ?? { method: 'graph', reasons: [] };
-          cur.reasons.push(`Shared repository ${m.repoAri}`);
+          cur.reasons.push(`Shared repository ${m.repoAri} via Teamwork Graph`);
           recipientMatches.set(m.projectKey, cur);
         }
       } else {

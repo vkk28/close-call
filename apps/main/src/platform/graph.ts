@@ -333,6 +333,7 @@ export function createTeamworkGraphClient(
     sourceProjectKey: string;
     persistedQueryKey: string;
     probeAri?: string | null;
+    canAccessProject?: (projectKey: string) => Promise<boolean>;
   }): Promise<
     GraphJobResult<Array<{ projectKey: string; repoAri: string; issueAri: string }>>
   > {
@@ -464,6 +465,9 @@ export function createTeamworkGraphClient(
           ?.rows ?? []);
       for (const r of rows) {
         if (typeof r['projectKey'] === 'string' && r['projectKey'] !== params.sourceProjectKey) {
+          if (params.canAccessProject && !(await params.canAccessProject(r['projectKey']))) {
+            continue;
+          }
           matches.push({
             projectKey: r['projectKey'],
             repoAri: String(r['repoAri'] ?? repoAri),
