@@ -611,6 +611,6 @@ export function runHistoricalBlindValidation(): HistoricalBlindValidationReport 
     leakageViolationsTotal,
     arms,
     methodologyNote:
-      'Self-written synthetic temporal benchmark (60 held-out cases across 6 cohorts) with strict pre-change timestamp isolation. Measures deterministic system behavior across arms; does not claim prevented production outages or live customer savings.',
+      'Self-written synthetic temporal benchmark (60 synthetic cases across 6 cohorts) with strict pre-change timestamp isolation. Compares deterministic arm logic offline; perfect scores reflect rule-matched synthetic benchmarks, not measured live AI performance, prevented production outages, or customer savings.',
   };
 }

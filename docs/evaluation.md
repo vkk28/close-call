@@ -11,7 +11,7 @@ Of 300 examples, 115 are labeled close calls. Precision asks how many flagged ex
 | Stage 1 candidates | 115 | 90 | 0 | 95 | 56.1% | 100.0% |
 | Offline simulation excluding both hints | 115 | 9 | 0 | 176 | 92.7% | 100.0% |
 
-Stage 1 skipped 60/60 plain questions or updates and 35/35 noisy AI review comments. It tagged 60/60 trivial thanks and 21/30 sarcastic comments. The simulation drops candidates with either hint. Untagged sarcasm can still get through. Live classification, budget fallback and human confirmation are outside this comparison.
+Stage 1 skipped 60/60 plain questions or updates and 35/35 noisy AI review comments. It tagged 60/60 trivial thanks and 21/30 sarcastic comments. Keep the two false-positive counts separate: the initial Stage 1 candidate filter emits **90 false positives** (205/300 candidates flagged, which is why private human review is required), whereas the offline simulation excluding both hints emits **9 false positives** (124/300 flagged). Untagged sarcasm can still get through. Live classification, budget fallback and human confirmation are outside this comparison.
 
 ## Post-review diff screening
 
@@ -26,11 +26,11 @@ The runner supplies the verdicts. These checks measure citation handling. A matc
 
 ## Sample exercise and separate checks
 
-The built-in model reported **true** for equal totals with different ledger entries on A, A, B. It expected **1** effect on A, A, A.
+The built-in model reported **true** for equal totals ($60) with different ledger entries on duplicate payment capture sequence `A, A, B` (defective `A, A` vs correct `A, B`). It expected **1** effect on `A, A, A`.
 
-## Historical blind validation (synthetic temporal benchmark)
+## Historical blind validation (self-written synthetic temporal benchmark)
 
-Evaluated 60 self-written historical changes across six cohorts (10 each: historical near misses, previously fixed regressions, legitimate exceptions, unrelated changes, unseen projects, and changed requirements) with strict pre-change timestamp isolation (**0 temporal leakage violations**).
+Evaluated 60 **self-written synthetic** historical changes across six cohorts (10 each: historical near misses, previously fixed regressions, legitimate exceptions, unrelated changes, unseen projects, and changed requirements) with strict pre-change timestamp isolation (**0 temporal leakage violations**). **This benchmark is synthetic and deterministic; do not read its 100% scores as measured live AI performance.**
 
 | System arm | Precision | Recall | False warnings / 100 | Lessons retrieved | Exceptions respected | Protection losses caught | Decision drift caught |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -40,8 +40,11 @@ Evaluated 60 self-written historical changes across six cohorts (10 each: histor
 | `llm_with_org_context` | 100.0% | 100.0% | 0 | 50/50 | 10/10 | 0/10 | 0/10 |
 | `full_system_verified` | 100.0% | 100.0% | 0 | 50/50 | 10/10 | 10/10 | 10/10 |
 
-Self-written synthetic temporal benchmark (60 held-out cases across 6 cohorts) with strict pre-change timestamp isolation. Measures deterministic system behavior across arms; does not claim prevented production outages or live customer savings.
+Self-written synthetic temporal benchmark (60 synthetic cases across 6 cohorts) with strict pre-change timestamp isolation. Compares deterministic arm logic offline; perfect scores reflect rule-matched synthetic benchmarks, not measured live AI performance, prevented production outages, or customer savings.
 
-- For actual pytest runs across all five Payments stages (including weakened assertions) plus Inventory and Scheduling domains, follow the [local replay instructions](testing-instructions.md#local-replay). The verifier compares test identities and failures with the [captured histories](../packages/demo-data/recorded-runs/billing-retry-runs.json).
-- For the pre-registered human usability and diagnostic pilot design, see the [impact study protocol](impact-study-protocol.md) and `evaluation/study-analyzer.ts` (no human sessions have been recorded yet).
-- The [development log](progress.md) records a separate run of the reference reviewer on five examples. It caught 0/2 buggy cases at baseline and 1/2 with the rule, with 0/3 false alarms in each arm. This single comparison cannot predict performance on another case set or with a third-party reviewer.
+- **Local pytest replay (recorded run vs fresh execution):** For actual pytest runs across all five Payments stages (including weakened assertions) plus Inventory and Scheduling domains (21 local pytest executions), follow the [local replay instructions](testing-instructions.md#local-replay). The verifier compares test identities and failures with the [captured histories](../packages/demo-data/recorded-runs/billing-retry-runs.json).
+- **Pre-registered human impact study kit:** See the [impact study protocol](impact-study-protocol.md), [facilitator script](study-kit/facilitator-script.md), [empty anonymized template](study-kit/anonymized-template.json), and `npm run eval:study` (`evaluation/study-analyzer.ts`). Running the analyzer on the shipped template returns `protocol_ready_no_human_sessions` — no independent human study sessions have been conducted or fabricated.
+- **Separate live reference-reviewer runs (small bundled set of 5 examples):** The [development log](progress.md) records two separate live runs of the blinded reference reviewer on five bundled examples (2 buggy, 3 valid controls), which must be distinguished:
+  - An **earlier reference-reviewer trial** caught `0/2` buggy cases at baseline and `1/2` with the rule (`0/3` false alarms in each arm).
+  - The **later `v2.8.0` live development run** of `CC-R1` on `claude-sonnet-4-6` caught `1/2` buggy cases at baseline and `1/2` with the rule (`0/3` false alarms in each arm), honestly reporting `no_improvement`.
+  Neither 5-example run predicts performance on unseen repositories or with a third-party coding agent.
