@@ -1,0 +1,624 @@
+app:
+  id: ari:cloud:ecosystem::app/61041140-819e-4193-a97a-247e46fcc01a
+  runtime:
+    name: nodejs22.x
+    memoryMB: 512
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
+modules:
+  sql:
+    - key: main
+      engine: mysql
+
+  llm:
+    - key: main-llm
+      model:
+        - claude
+
+  jira:issuePanel:
+    - key: cc-issue-panel
+      resource: ui-issue-panel
+      resolver:
+        function: fn-resolver
+      render: native
+      title: Close Call
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  jira:issueContext:
+    - key: cc-issue-context
+      resource: ui-issue-context
+      resolver:
+        function: fn-resolver
+      render: native
+      title: Close Call
+      label: Close Call
+
+  jira:projectPage:
+    - key: cc-project-page
+      resource: ui-project-page
+      resolver:
+        function: fn-resolver
+      title: Close Call
+      layout: basic
+
+  jira:globalPage:
+    - key: cc-global-page
+      resource: ui-global-page
+      resolver:
+        function: fn-resolver
+      render: native
+      title: Close Call
+
+  jira:dashboardGadget:
+    - key: cc-dashboard-gadget
+      title: Close Call defense summary
+      description: Counts of recorded close calls, open holes, and lost-protection alerts.
+      thumbnail: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: ui-dashboard-gadget
+      resolver:
+        function: fn-resolver
+      render: native
+      edit:
+        resource: ui-dashboard-gadget
+        render: native
+
+  macro:
+    - key: cc-confluence-macro
+      resource: ui-confluence-macro
+      config: true
+      resolver:
+        function: fn-resolver
+      render: native
+      title: Close Call Defense Summary
+      description: Embeds a project defense map summary or design checklist in Confluence.
+
+  confluence:contentBylineItem:
+    - key: cc-confluence-byline
+      resource: ui-confluence-byline
+      resolver:
+        function: fn-resolver
+      render: native
+      title: Close Calls
+      tooltip: View close calls linked to this page
+
+  trigger:
+    - key: on-jira-comment
+      function: fn-on-jira-comment
+      events:
+        - avi:jira:commented:issue
+    - key: on-jira-issue
+      function: fn-on-jira-issue
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+    - key: on-confluence-comment
+      function: fn-cf-comment
+      events:
+        - avi:confluence:created:comment
+        - avi:confluence:updated:comment
+    - key: on-confluence-page
+      function: fn-cf-page
+      events:
+        - avi:confluence:updated:page
+    - key: on-lifecycle
+      function: fn-on-lifecycle
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
+
+  consumer:
+    - key: consumer-cc-capture
+      queue: cc-capture
+      function: fn-cc-capture
+    - key: consumer-cc-exposure
+      queue: cc-exposure
+      function: fn-cc-exposure
+    - key: consumer-cc-backfill
+      queue: cc-backfill
+      function: fn-cc-backfill
+    - key: consumer-cc-rulecheck
+      queue: cc-rulecheck
+      function: fn-cc-rulecheck
+    - key: consumer-cc-trace
+      queue: cc-trace
+      function: fn-cc-trace
+    - key: consumer-cc-maintenance
+      queue: cc-maintenance
+      function: fn-cc-maintenance
+    - key: consumer-cc-demo
+      queue: cc-demo
+      function: fn-cc-demo
+
+  scheduledTrigger:
+    - key: cc-daily
+      function: fn-cc-daily
+      interval: day
+    - key: cc-monthly
+      function: fn-cc-monthly
+      interval: week
+
+  webtrigger:
+    - key: cc-bridge
+      function: fn-cc-bridge
+      urlFormat: v2
+      response:
+        type: dynamic
+
+  action:
+    - key: get_close_calls
+      name: Get close calls
+      function: fn-act-close-calls
+      actionVerb: GET
+      description: List recorded close calls visible to the user by area, repository,
+        or file path.
+      inputs:
+        area:
+          title: Area
+          type: string
+          required: false
+          description: Service or area name to filter by.
+        repo:
+          title: Repository
+          type: string
+          required: false
+          description: Repository identifier (workspace/slug).
+        file:
+          title: File path
+          type: string
+          required: false
+          description: Source file path or code clue.
+        limit:
+          title: Limit
+          type: number
+          required: false
+          description: Maximum number of records to return (1 to 20).
+
+    - key: get_defense_map
+      name: Get defense map
+      function: fn-act-defense-map
+      actionVerb: GET
+      description: Return compact defense map counts and notices for a project or area.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key or project ID.
+        area:
+          title: Area
+          type: string
+          required: false
+          description: Optional area name filter.
+        windowDays:
+          title: Window days
+          type: number
+          required: false
+          description: Lookback window in days (default 90).
+
+    - key: get_protection_status
+      name: Get protection status
+      function: fn-act-protection
+      actionVerb: GET
+      description: Return safeguards with protection_lost, needs_recheck, or
+        inconclusive status and reasons.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Optional Jira project key filter.
+        area:
+          title: Area
+          type: string
+          required: false
+          description: Optional area name filter.
+
+    - key: report_close_call
+      name: Report close call
+      function: fn-act-report-cc
+      actionVerb: CREATE
+      description: Create a pending close-call suggestion linked to a Jira issue for
+        human confirmation.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: Jira issue key (for example BILL-101).
+        consequence:
+          title: Consequence
+          type: string
+          required: true
+          description: Short plain statement of what would have happened (max 280 chars).
+        faultVector:
+          title: Fault vector
+          type: string
+          required: false
+          description: Optional fault vector key (for example retry_idempotency).
+        caughtBy:
+          title: Caught by layer
+          type: string
+          required: false
+          description: Optional defense layer key that stopped the problem.
+
+    - key: preflight_audit_diff
+      name: Preflight audit diff
+      function: fn-act-preflight
+      actionVerb: GET
+      description: Match changed files and a diff excerpt (<=24 KB) against close
+        calls, open holes, callbacks, and guardrails. Diff is never stored.
+      inputs:
+        files:
+          title: Changed files (JSON array)
+          type: string
+          required: true
+          description: JSON array of changed file paths.
+        diffExcerpt:
+          title: Diff excerpt
+          type: string
+          required: true
+          description: Unified diff excerpt up to 24 KB. Never stored.
+        repo:
+          title: Repository
+          type: string
+          required: false
+          description: Optional repository identifier.
+
+    - key: start_fire_drill
+      name: Start fire drill
+      function: fn-act-start-drill
+      actionVerb: CREATE
+      description: Issue a single-use bound fire-drill token and return the approved
+        challenge specification.
+      inputs:
+        holeId:
+          title: Hole ID
+          type: string
+          required: false
+          description: Target hole ULID (provide holeId or challengeId).
+        challengeId:
+          title: Challenge ID
+          type: string
+          required: false
+          description: Target challenge ULID (provide holeId or challengeId).
+        repo:
+          title: Repository
+          type: string
+          required: true
+          description: Repository identifier.
+        baseRevision:
+          title: Base revision
+          type: string
+          required: true
+          description: Git commit SHA the drill runs against.
+
+    - key: complete_fire_drill
+      name: Complete fire drill
+      function: fn-act-end-drill
+      actionVerb: UPDATE
+      description: Submit per-version fire drill results for a single-use token and
+        receive an attested receipt pending confirmation.
+      inputs:
+        token:
+          title: Drill token
+          type: string
+          required: true
+          description: Single-use token issued by start_fire_drill.
+        path:
+          title: Execution path
+          type: string
+          required: true
+          description: Execution path (local or direct).
+        commit:
+          title: Commit SHA
+          type: string
+          required: true
+          description: Base commit SHA matching the token binding.
+        results:
+          title: Per-version results (JSON)
+          type: string
+          required: true
+          description: JSON object mapping version keys to testsSelected, outcome,
+            failedTests, and excerpt.
+
+    - key: get_agent_guardrails
+      name: Get agent guardrails
+      function: fn-act-guardrails
+      actionVerb: GET
+      description: Return team-approved review rules (guardrails) as labeled data for
+        a repository, area, or file.
+      inputs:
+        repo:
+          title: Repository
+          type: string
+          required: false
+          description: Optional repository identifier.
+        area:
+          title: Area
+          type: string
+          required: false
+          description: Optional area name.
+        file:
+          title: File path
+          type: string
+          required: false
+          description: Optional file path to match against rule paths.
+
+    - key: get_exposure_check
+      name: Get exposure check
+      function: fn-act-exposure
+      actionVerb: GET
+      description: Return the stored three-question exposure check for a callback if
+        visible to the user.
+      inputs:
+        callbackId:
+          title: Callback ID
+          type: string
+          required: true
+          description: Callback ULID or recipient ID.
+
+    - key: list_callbacks
+      name: List callbacks
+      function: fn-act-callbacks
+      actionVerb: GET
+      description: List de-identified cross-team callbacks received by a project.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Receiving Jira project key or ID.
+
+    - key: explain_hole
+      name: Explain hole
+      function: fn-act-explain-hole
+      actionVerb: GET
+      description: Explain a defense hole with its Patched, Demonstrated, and Observed
+        evidence labels, status, and next step.
+      inputs:
+        holeId:
+          title: Hole ID
+          type: string
+          required: true
+          description: Hole ULID.
+
+    - key: investigate_change_risk
+      name: Investigate change risk
+      function: fn-act-investigate
+      actionVerb: GET
+      description: Run a multi-step prevention investigation across visible sprint work,
+        near misses, protection status, Confluence decision drift, and approved exceptions.
+      inputs:
+        query:
+          title: Investigation question
+          type: string
+          required: true
+          description: Question describing the planned sprint or code change.
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Optional Jira project key filter.
+        area:
+          title: Area
+          type: string
+          required: false
+          description: Optional area name filter.
+        proposedChange:
+          title: Proposed change
+          type: string
+          required: false
+          description: Optional summary of a proposed fix or restriction to check against exceptions.
+
+    - key: query_org_memory
+      name: Query organizational memory
+      function: fn-act-org-memory
+      actionVerb: GET
+      description: Retrieve confirmed lessons, behavioral constraints, smallest counterexample,
+        legitimate exceptions, guardrails, and current protection status for a file or area.
+      inputs:
+        question:
+          title: Developer question
+          type: string
+          required: false
+          description: Question about the component or behavior being modified.
+        file:
+          title: File path
+          type: string
+          required: false
+          description: Repository-relative file path or code clue.
+        area:
+          title: Area
+          type: string
+          required: false
+          description: Optional service or area name.
+        repo:
+          title: Repository
+          type: string
+          required: false
+          description: Optional repository identifier.
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Optional Jira project key.
+
+  rovo:mcp:
+    - key: cc-mcp
+      name: Close Call MCP
+      tools:
+        - get_close_calls
+        - get_defense_map
+        - get_protection_status
+        - report_close_call
+        - preflight_audit_diff
+        - start_fire_drill
+        - complete_fire_drill
+        - get_agent_guardrails
+        - query_org_memory
+        - investigate_change_risk
+
+  rovo:agent:
+    - key: close-call
+      name: Close Call
+      description: Answers questions about recorded close calls, defenses, open holes,
+        callbacks, and safeguard status.
+      prompt: >
+        You are Close Call. Answer questions about recorded close calls,
+        defenses, holes, callbacks, decision drift, and protection status using
+        only your declared actions. For sprint or planned-change risk questions,
+        call investigate_change_risk and query_org_memory first. Always cite
+        accessible sources and counts with denominators. If the records checked
+        do not answer a question, say "The records checked don't show this"
+        instead of guessing. Never name catchers outside their team, never
+        record or speculate about who introduced a problem, and never claim an
+        outage was prevented. You may draft pending suggestions or explain next
+        steps, but never confirm records or modify code on a person's behalf.
+      conversationStarters:
+        - We're changing payments this sprint. What should we be worried about?
+        - Which safeguards stopped working?
+        - Which areas have retry close calls that passed automated defenses?
+        - Show open callbacks for our project
+      actions:
+        - get_close_calls
+        - get_defense_map
+        - get_protection_status
+        - report_close_call
+        - preflight_audit_diff
+        - start_fire_drill
+        - complete_fire_drill
+        - get_agent_guardrails
+        - get_exposure_check
+        - list_callbacks
+        - explain_hole
+        - investigate_change_risk
+        - query_org_memory
+
+  rovo:skill:
+    - key: check-close-calls-before-change
+      source:
+        dir: src/skills/check-close-calls-before-change
+      dependencies:
+        tools:
+          - get_close_calls
+          - get_protection_status
+          - get_agent_guardrails
+          - preflight_audit_diff
+          - query_org_memory
+          - investigate_change_risk
+
+  function:
+    - key: fn-resolver
+      handler: index.resolverHandler
+    - key: fn-on-jira-comment
+      handler: index.onJiraComment
+    - key: fn-on-jira-issue
+      handler: index.onJiraIssue
+    - key: fn-cf-comment
+      handler: index.onConfluenceComment
+    - key: fn-cf-page
+      handler: index.onConfluencePage
+    - key: fn-on-lifecycle
+      handler: index.onLifecycle
+    - key: fn-cc-capture
+      handler: index.ccCaptureConsumer
+      timeoutSeconds: 900
+    - key: fn-cc-exposure
+      handler: index.ccExposureConsumer
+      timeoutSeconds: 900
+    - key: fn-cc-backfill
+      handler: index.ccBackfillConsumer
+      timeoutSeconds: 900
+    - key: fn-cc-rulecheck
+      handler: index.ccRuleCheckConsumer
+      timeoutSeconds: 900
+    - key: fn-cc-trace
+      handler: index.ccTraceConsumer
+      timeoutSeconds: 900
+    - key: fn-cc-maintenance
+      handler: index.ccMaintenanceConsumer
+      timeoutSeconds: 900
+    - key: fn-cc-demo
+      handler: index.ccDemoConsumer
+      timeoutSeconds: 900
+    - key: fn-cc-daily
+      handler: index.ccDailyScheduled
+      timeoutSeconds: 900
+    - key: fn-cc-monthly
+      handler: index.ccMonthlyScheduled
+      timeoutSeconds: 900
+    - key: fn-cc-bridge
+      handler: index.ccBridgeWebTrigger
+    - key: fn-act-close-calls
+      handler: index.actionGetCloseCalls
+    - key: fn-act-defense-map
+      handler: index.actionGetDefenseMap
+    - key: fn-act-protection
+      handler: index.actionGetProtectionStatus
+    - key: fn-act-report-cc
+      handler: index.actionReportCloseCall
+    - key: fn-act-preflight
+      handler: index.actionPreflightAuditDiff
+    - key: fn-act-start-drill
+      handler: index.actionStartFireDrill
+    - key: fn-act-end-drill
+      handler: index.actionCompleteFireDrill
+    - key: fn-act-guardrails
+      handler: index.actionGetAgentGuardrails
+    - key: fn-act-exposure
+      handler: index.actionGetExposureCheck
+    - key: fn-act-callbacks
+      handler: index.actionListCallbacks
+    - key: fn-act-explain-hole
+      handler: index.actionExplainHole
+    - key: fn-act-investigate
+      handler: index.actionInvestigateChangeRisk
+    - key: fn-act-org-memory
+      handler: index.actionQueryOrgMemory
+
+resources:
+  - key: ui-issue-panel
+    path: src/frontend/issue-panel.tsx
+  - key: ui-issue-context
+    path: src/frontend/issue-context.tsx
+  - key: ui-project-page
+    path: static/map-ui/build
+  - key: ui-global-page
+    path: src/frontend/global-page.tsx
+  - key: ui-dashboard-gadget
+    path: src/frontend/dashboard-gadget.tsx
+  - key: ui-confluence-macro
+    path: src/frontend/confluence-macro.tsx
+  - key: ui-confluence-byline
+    path: src/frontend/confluence-byline.tsx
+
+permissions:
+  scopes:
+    # Jira
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - manage:jira-project
+    - manage:jira-configuration
+    # Confluence
+    - read:confluence-content.summary
+    - read:page:confluence
+    - write:page:confluence
+    - read:comment:confluence
+    - read:space:confluence
+    - write:confluence-space
+    - search:confluence
+    # Teamwork Graph (read-only, requires org admin on install)
+    - read:graph:issue:jira
+    - read:graph:team:atlassian
+    - read:graph:user:atlassian
+    - read:graph:space:confluence
+    - read:graph:pull-request:external
+    - read:graph:deployment:external
+    - read:graph:build:external
+    - read:graph:repository:external
+    # Forge Storage / SQL / KVS
+    - storage:app

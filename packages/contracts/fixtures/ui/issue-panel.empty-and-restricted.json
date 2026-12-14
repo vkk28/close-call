@@ -1,0 +1,11 @@
+{
+  "issueId": "10999",
+  "projectId": "CCBILL",
+  "closeCalls": [],
+  "suggestions": [],
+  "advisories": [],
+  "foreshadowing": null,
+  "restrictedCount": 1,
+  "budgetExhausted": true,
+  "notices": ["Daily LLM budget reached; rules-only detection is active."]
+}

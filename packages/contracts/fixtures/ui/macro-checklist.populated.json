@@ -1,0 +1,16 @@
+{
+  "mode": "design_checklist",
+  "projectId": "CCBILL",
+  "areaName": "payment-client",
+  "summary": null,
+  "checklistItems": [
+    {
+      "holeId": "01DEMO_HOLE_DESIGN_0000001",
+      "text": "Verify idempotency scope handles both retries and split shipments.",
+      "faultVectorName": "Retry & idempotency",
+      "patchedAt": "2026-12-01T10:00:00.000Z",
+      "observedAt": null,
+      "isDemo": true
+    }
+  ]
+}

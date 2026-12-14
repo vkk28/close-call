@@ -1,0 +1,128 @@
+{
+  "projectId": "CCBILL",
+  "areaId": null,
+  "areaName": null,
+  "windowDays": 90,
+  "slices": [
+    { "layerId": "01CCLAYER00000000000000002", "keyName": "tests", "name": "Tests", "ordinal": 2, "kind": "automated", "isUsersSlice": false, "stoppedCount": 0 },
+    { "layerId": "01CCLAYER00000000000000003", "keyName": "ci", "name": "CI checks", "ordinal": 3, "kind": "automated", "isUsersSlice": false, "stoppedCount": 1 },
+    { "layerId": "01CCLAYER00000000000000004", "keyName": "ai_review", "name": "AI review", "ordinal": 4, "kind": "ai", "isUsersSlice": false, "stoppedCount": 0 },
+    { "layerId": "01CCLAYER00000000000000005", "keyName": "human_review", "name": "Human review", "ordinal": 5, "kind": "human", "isUsersSlice": false, "stoppedCount": 10 },
+    { "layerId": "01CCSLICE_USERS_0000000000", "keyName": "users", "name": "Users", "ordinal": 9, "kind": "operational", "isUsersSlice": true, "stoppedCount": 0 }
+  ],
+  "lanes": [
+    {
+      "faultVectorId": "01CCFV00000000000000000001",
+      "keyName": "retry_idempotency",
+      "name": "Retry & idempotency",
+      "ordinal": 1,
+      "totalCount": 4,
+      "escapeCount": 0,
+      "summaryText": "Retry & idempotency, last 90 days: 4 of 4 passed tests, ci checks, ai review. Only human review stopped them."
+    },
+    {
+      "faultVectorId": "01CCFV00000000000000000002",
+      "keyName": "concurrency_locking",
+      "name": "Concurrency & locking",
+      "ordinal": 2,
+      "totalCount": 2,
+      "escapeCount": 0,
+      "summaryText": "Concurrency & locking, last 90 days: 2 recorded close calls, 0 escapes."
+    }
+  ],
+  "cells": [
+    {
+      "layerId": "01CCLAYER00000000000000002",
+      "faultVectorId": "01CCFV00000000000000000001",
+      "passed": 4,
+      "stopped": 0,
+      "reached": 4,
+      "holeShare": 1,
+      "sized": true,
+      "patchedCount": 1,
+      "demonstratedCount": 1,
+      "observedCount": 0,
+      "openHoleCount": 1,
+      "protectionStatus": "protection_lost",
+      "closeCallIds": ["01DEMO_CC_BILL_01_LIVE0001", "01DEMO_CC_BILL_02_EARLIER2"]
+    },
+    {
+      "layerId": "01CCLAYER00000000000000002",
+      "faultVectorId": "01CCFV00000000000000000002",
+      "passed": 2,
+      "stopped": 0,
+      "reached": 2,
+      "holeShare": null,
+      "sized": false,
+      "patchedCount": 0,
+      "demonstratedCount": 0,
+      "observedCount": 0,
+      "openHoleCount": 0,
+      "protectionStatus": "unverified",
+      "closeCallIds": ["01DEMO_CC_BILL_05_LOCK0005"]
+    }
+  ],
+  "beams": [
+    {
+      "fromLayerId": "01CCLAYER00000000000000002",
+      "toLayerId": "01CCLAYER00000000000000003",
+      "faultVectorId": "01CCFV00000000000000000001",
+      "count": 4,
+      "closeCallIds": ["01DEMO_CC_BILL_01_LIVE0001", "01DEMO_CC_BILL_02_EARLIER2"]
+    }
+  ],
+  "totals": {
+    "recordedCloseCalls": 14,
+    "escapes": 0,
+    "savesByKind": { "automated": 1, "ai": 0, "human": 11, "operational": 2 },
+    "catchConcentration": {
+      "topCatcherDisplay": "Priya (sample)",
+      "topCatcherCount": 11,
+      "totalAttributedSaves": 14,
+      "share": 0.7857,
+      "flagged": true,
+      "reviewSharePercent": null,
+      "caveat": "First spotted by one reviewer may reflect review workload, not sole capability."
+    },
+    "aiBlindSpots": 6,
+    "agentAuthoredCount": 6,
+    "openHoles": 2,
+    "holesByLabel": { "patched": 1, "demonstrated": 1, "observed": 0 },
+    "incidentsWithForeshadowing": 0
+  },
+  "protectionLostCards": [
+    {
+      "safeguardId": "01DEMO_SG_RETRY_OPS0000001",
+      "holeId": "01DEMO_HOLE_EARLIER_TEST03",
+      "areaName": "payment-client",
+      "faultVectorName": "Retry & idempotency",
+      "headline": "payment-client · Retry & idempotency protection lost in the normal build",
+      "reason": "tests not selected in the normal build",
+      "lastPassAt": "2026-12-01T14:20:00.000Z",
+      "firstMissAt": "2026-12-08T09:15:00.000Z",
+      "repairArtifactRef": "CCBILL-204",
+      "selectionDiff": {
+        "expected": [
+          "tests.test_operations.Operations::test_both",
+          "tests.test_operations.Operations::test_retry",
+          "tests.test_operations.Operations::test_second",
+          "tests.test_total.Totals::test_total"
+        ],
+        "selected": ["tests.test_total.Totals::test_total"],
+        "missing": [
+          "tests.test_operations.Operations::test_both",
+          "tests.test_operations.Operations::test_retry",
+          "tests.test_operations.Operations::test_second"
+        ]
+      },
+      "isDemo": true
+    }
+  ],
+  "notices": ["recorded_only"],
+  "restrictedCount": 0,
+  "hasDemoData": true,
+  "viewerInTeam": true,
+  "catchersForExcludeView": [
+    { "accountKey": "demo:Priya (sample)", "displayName": "Priya (sample)", "saveCount": 11 }
+  ]
+}

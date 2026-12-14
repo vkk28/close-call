@@ -1,0 +1,11 @@
+--- a/scheduling.py
++++ b/scheduling.py
+@@ -10,7 +10,7 @@
+     slots: list[str] = []
+     for idx, day in enumerate(days):
+         is_retry = idx > 0 and days[idx - 1] == day
+-        if is_retry:
++        if is_retry and day == "D1":
+             continue
+         slots.append(f"{day}@09:00")
+     return slots

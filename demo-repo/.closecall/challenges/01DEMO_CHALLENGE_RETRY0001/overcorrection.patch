@@ -1,0 +1,11 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -10,7 +10,7 @@
+     for op in requests:
+         if len(entries) == 2:  # Two $30 effects exhaust the fictional $60 cap.
+             break
+-        if op in entries:
++        if entries:
+             continue
+         entries += op
+     return entries

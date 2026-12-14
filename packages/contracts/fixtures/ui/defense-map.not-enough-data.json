@@ -1,0 +1,80 @@
+{
+  "projectId": "NEWPROJ",
+  "areaId": null,
+  "areaName": null,
+  "windowDays": 90,
+  "slices": [
+    { "layerId": "01CCLAYER00000000000000002", "keyName": "tests", "name": "Automated tests", "ordinal": 2, "kind": "automated", "isUsersSlice": false, "stoppedCount": 0 },
+    { "layerId": "01CCLAYER00000000000000005", "keyName": "human_review", "name": "Human code review", "ordinal": 5, "kind": "human", "isUsersSlice": false, "stoppedCount": 2 },
+    { "layerId": "01CCSLICE_USERS_0000000000", "keyName": "users", "name": "Users", "ordinal": 9, "kind": "operational", "isUsersSlice": true, "stoppedCount": 0 }
+  ],
+  "lanes": [
+    {
+      "faultVectorId": "01CCFV00000000000000000001",
+      "keyName": "retry_idempotency",
+      "name": "Retry & idempotency",
+      "ordinal": 1,
+      "totalCount": 2,
+      "escapeCount": 0,
+      "summaryText": "Retry & idempotency, last 90 days: 2 recorded close calls, 0 escapes."
+    }
+  ],
+  "cells": [
+    {
+      "layerId": "01CCLAYER00000000000000002",
+      "faultVectorId": "01CCFV00000000000000000001",
+      "passed": 2,
+      "stopped": 0,
+      "reached": 2,
+      "holeShare": null,
+      "sized": false,
+      "patchedCount": 0,
+      "demonstratedCount": 0,
+      "observedCount": 0,
+      "openHoleCount": 1,
+      "protectionStatus": "unverified",
+      "closeCallIds": ["01NEWCC0000000000000000001", "01NEWCC0000000000000000002"]
+    },
+    {
+      "layerId": "01CCLAYER00000000000000005",
+      "faultVectorId": "01CCFV00000000000000000001",
+      "passed": 0,
+      "stopped": 2,
+      "reached": 2,
+      "holeShare": null,
+      "sized": false,
+      "patchedCount": 0,
+      "demonstratedCount": 0,
+      "observedCount": 0,
+      "openHoleCount": 0,
+      "protectionStatus": "unverified",
+      "closeCallIds": ["01NEWCC0000000000000000001", "01NEWCC0000000000000000002"]
+    }
+  ],
+  "beams": [
+    {
+      "fromLayerId": "01CCLAYER00000000000000002",
+      "toLayerId": "01CCLAYER00000000000000005",
+      "faultVectorId": "01CCFV00000000000000000001",
+      "count": 2,
+      "closeCallIds": ["01NEWCC0000000000000000001", "01NEWCC0000000000000000002"]
+    }
+  ],
+  "totals": {
+    "recordedCloseCalls": 2,
+    "escapes": 0,
+    "savesByKind": { "automated": 0, "ai": 0, "human": 2, "operational": 0 },
+    "catchConcentration": null,
+    "aiBlindSpots": 0,
+    "agentAuthoredCount": 0,
+    "openHoles": 1,
+    "holesByLabel": { "patched": 0, "demonstrated": 0, "observed": 0 },
+    "incidentsWithForeshadowing": 0
+  },
+  "protectionLostCards": [],
+  "notices": ["not_enough_data", "graph_unavailable"],
+  "restrictedCount": 1,
+  "hasDemoData": false,
+  "viewerInTeam": false,
+  "catchersForExcludeView": []
+}

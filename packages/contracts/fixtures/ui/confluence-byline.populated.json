@@ -1,0 +1,14 @@
+{
+  "pageId": "2002",
+  "closeCalls": [
+    {
+      "id": "01DEMO_CC_BILL_01_LIVE0001",
+      "consequence": "Duplicate refund on retry",
+      "faultVectorName": "Retry & idempotency",
+      "saveLayerName": "Human code review",
+      "occurredAt": "2026-12-01T09:00:00.000Z",
+      "isDemo": true
+    }
+  ],
+  "restrictedCount": 1
+}

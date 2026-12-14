@@ -1,0 +1,91 @@
+app:
+  id: ari:cloud:ecosystem::app/1ae11761-4457-47b5-967d-c0209ba4d746
+  runtime:
+    name: nodejs22.x
+    memoryMB: 256
+
+modules:
+  bitbucket:repoPullRequestCard:
+    - key: cc-bb-pr-card
+      title: Close Call
+      resource: ui-pr-card
+      render: native
+      resolver:
+        function: fn-bb-resolver
+
+  bitbucket:workspaceSettingsMenuPage:
+    - key: cc-bb-settings
+      title: Close Call bridge
+      resource: ui-settings
+      render: native
+      resolver:
+        function: fn-bb-settings
+
+  trigger:
+    - key: on-bb-pr-comment
+      function: fn-on-bb-pr-comment
+      events:
+        - avi:bitbucket:created:pullrequest-comment
+        - avi:bitbucket:resolved:pullrequest-comment
+    - key: on-bb-pr
+      function: fn-on-bb-pr
+      events:
+        - avi:bitbucket:updated:pullrequest
+        - avi:bitbucket:updated:pullrequest-reviewer-status
+        - avi:bitbucket:fulfilled:pullrequest
+    - key: on-bb-build
+      function: fn-on-bb-build
+      events:
+        - avi:bitbucket:created:build-status
+        - avi:bitbucket:updated:build-status
+    - key: on-bb-push
+      function: fn-on-bb-push
+      events:
+        - avi:bitbucket:push:repository
+    - key: on-bb-deploy
+      function: fn-on-bb-deploy
+      events:
+        - avi:bitbucket:started:deployment
+        - avi:bitbucket:completed:deployment
+
+  scheduledTrigger:
+    - key: cc-bb-daily
+      function: fn-bb-daily
+      interval: day
+
+  function:
+    - key: fn-bb-resolver
+      handler: index.resolverHandler
+    - key: fn-bb-settings
+      handler: index.settingsHandler
+    - key: fn-on-bb-pr-comment
+      handler: index.onPrComment
+    - key: fn-on-bb-pr
+      handler: index.onPullRequest
+    - key: fn-on-bb-build
+      handler: index.onBuildStatus
+    - key: fn-on-bb-push
+      handler: index.onPush
+    - key: fn-on-bb-deploy
+      handler: index.onDeployment
+    - key: fn-bb-daily
+      handler: index.onDailyScheduled
+
+resources:
+  - key: ui-pr-card
+    path: src/frontend/pr-card.tsx
+  - key: ui-settings
+    path: src/frontend/settings.tsx
+
+permissions:
+  scopes:
+    - read:repository:bitbucket
+    - read:pullrequest:bitbucket
+    - read:pipeline:bitbucket
+    - write:pipeline:bitbucket
+    - storage:app
+  external:
+    fetch:
+      backend:
+        - address: '*.webtrigger.atlassian.app'
+        - address: '*.hello.atlassian-dev.net'

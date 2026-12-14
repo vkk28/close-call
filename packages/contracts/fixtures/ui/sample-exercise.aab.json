@@ -1,0 +1,38 @@
+{
+  "label": "Sample exercise: built-in model, not your code",
+  "sequence": ["A", "A", "B"],
+  "orderDollars": 60,
+  "unitDollars": 30,
+  "maxEffectsCap": 2,
+  "expectedEffects": ["A", "B"],
+  "versions": [
+    {
+      "key": "attempt",
+      "label": "Original bug: apply every attempt",
+      "effects": ["A", "A"],
+      "totalDollars": 60,
+      "expectedEffects": ["A", "B"],
+      "pass": false,
+      "note": "Retry applied A twice and exhausted the cap; B was lost."
+    },
+    {
+      "key": "order",
+      "label": "Overcorrection: one capture per order",
+      "effects": ["A"],
+      "totalDollars": 30,
+      "expectedEffects": ["A", "B"],
+      "pass": false,
+      "note": "Order-level cap rejected legitimate operation B."
+    },
+    {
+      "key": "operation",
+      "label": "Corrected: one effect per distinct operation",
+      "effects": ["A", "B"],
+      "totalDollars": 60,
+      "expectedEffects": ["A", "B"],
+      "pass": true,
+      "note": "Matches expected operation effects."
+    }
+  ],
+  "sameTotalDifferentLedger": true
+}

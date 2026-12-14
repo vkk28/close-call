@@ -1,0 +1,26 @@
+{
+  "name": "@close-call/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./sample-exercise": {
+      "types": "./dist/demo/sampleExercise.d.ts",
+      "import": "./dist/demo/sampleExercise.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@close-call/contracts": "*",
+    "ulid": "^3.0.2",
+    "zod": "^4.6.7"
+  }
+}

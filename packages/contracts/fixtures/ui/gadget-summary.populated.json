@@ -1,0 +1,38 @@
+{
+  "projectId": "CCBILL",
+  "windowDays": 90,
+  "recordedCloseCalls": 14,
+  "escapes": 0,
+  "openHoles": 2,
+  "protectionLostCount": 1,
+  "protectionLostAlerts": [
+    {
+      "safeguardId": "01DEMO_SG_RETRY_OPS0000001",
+      "holeId": "01DEMO_HOLE_EARLIER_TEST03",
+      "areaName": "payment-client",
+      "faultVectorName": "Retry & idempotency",
+      "headline": "payment-client · Retry & idempotency protection lost in the normal build",
+      "reason": "tests not selected in the normal build",
+      "lastPassAt": "2026-12-01T14:20:00.000Z",
+      "firstMissAt": "2026-12-08T09:15:00.000Z",
+      "repairArtifactRef": "CCBILL-204",
+      "selectionDiff": {
+        "expected": [
+          "tests.test_operations.Operations::test_both",
+          "tests.test_operations.Operations::test_retry",
+          "tests.test_operations.Operations::test_second",
+          "tests.test_total.Totals::test_total"
+        ],
+        "selected": ["tests.test_total.Totals::test_total"],
+        "missing": [
+          "tests.test_operations.Operations::test_both",
+          "tests.test_operations.Operations::test_retry",
+          "tests.test_operations.Operations::test_second"
+        ]
+      },
+      "isDemo": true
+    }
+  ],
+  "notEnoughData": false,
+  "hasDemoData": true
+}

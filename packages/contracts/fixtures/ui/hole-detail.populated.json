@@ -1,0 +1,80 @@
+{
+  "id": "01DEMO_HOLE_EARLIER_TEST03",
+  "closeCallId": "01DEMO_CC_BILL_02_EARLIER2",
+  "consequence": "Duplicate billing capture on retry",
+  "layerId": "01CCLAYER00000000000000002",
+  "layerName": "Automated tests",
+  "areaId": "01DEMO_AREA_PAYMENT0000001",
+  "areaName": "payment-client",
+  "faultVectorId": "01CCFV00000000000000000001",
+  "faultVectorName": "Retry & idempotency",
+  "artifactKind": "test_work_item",
+  "artifactRef": "CCBILL-22",
+  "patchedAt": "2026-12-01T09:00:00.000Z",
+  "demonstratedAt": "2026-12-01T09:30:00.000Z",
+  "observedAt": null,
+  "evidence": [
+    {
+      "id": "01DEMO_EV_0000000000000001",
+      "label": "patched",
+      "provenance": "ci_confirmed",
+      "ref": "pipeline:9001",
+      "recordedAt": "2026-12-01T09:00:00.000Z"
+    },
+    {
+      "id": "01DEMO_EV_0000000000000002",
+      "label": "demonstrated",
+      "provenance": "ci_confirmed",
+      "ref": "replay:9002",
+      "recordedAt": "2026-12-01T09:30:00.000Z"
+    }
+  ],
+  "safeguards": [
+    {
+      "id": "01DEMO_SG_RETRY_OPS0000001",
+      "holeId": "01DEMO_HOLE_EARLIER_TEST03",
+      "kind": "test",
+      "identifier": "tests.test_operations::test_retry_and_split_shipment",
+      "repoRef": "demo/payment-client",
+      "status": "protection_lost",
+      "reason": "tests not selected in the normal build",
+      "lastPassAt": "2026-12-01T09:30:00.000Z",
+      "firstMissAt": "2026-12-08T14:10:00.000Z",
+      "lastCheckedAt": "2026-12-08T14:10:00.000Z",
+      "selectionDiff": {
+        "expected": ["tests.test_operations::test_retry_and_split_shipment"],
+        "selected": ["tests.test_total::test_total"],
+        "missing": ["tests.test_operations::test_retry_and_split_shipment"]
+      }
+    }
+  ],
+  "challenge": {
+    "id": "01DEMO_CHALLENGE_RETRY0001",
+    "holeId": "01DEMO_HOLE_EARLIER_TEST03",
+    "revision": 2,
+    "ownerAccountId": "acc_admin",
+    "status": "active",
+    "examples": [
+      { "label": "Retry same capture", "sequence": ["A", "A"], "expected": ["A"] },
+      { "label": "Split shipment", "sequence": ["A", "B"], "expected": ["A", "B"] }
+    ],
+    "versions": [
+      { "key": "original", "expect": "fail", "intendedTests": ["tests.test_operations::test_retry_and_split_shipment"] },
+      { "key": "overcorrection", "expect": "fail", "intendedTests": ["tests.test_operations::test_retry_and_split_shipment"] },
+      { "key": "corrected", "expect": "pass", "intendedTests": ["tests.test_operations::test_retry_and_split_shipment"] }
+    ],
+    "scope": { "repoRef": "demo/payment-client", "paths": ["ledger.py", "tests/"] },
+    "isDemo": true,
+    "updatedAt": "2026-12-01T09:00:00.000Z"
+  },
+  "pendingDrills": [
+    {
+      "id": "01DEMO_DRILL_0000000000001",
+      "outcome": "demonstrated",
+      "provenance": "attested",
+      "completedAt": "2026-12-09T11:00:00.000Z",
+      "confirmedBy": null
+    }
+  ],
+  "isDemo": true
+}

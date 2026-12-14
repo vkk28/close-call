@@ -1,0 +1,17 @@
+--- a/scheduling.py
++++ b/scheduling.py
+@@ -8,9 +8,13 @@
+ 
+ def schedule_appointments(days: list[str]) -> list[str]:
+     slots: list[str] = []
++    spring_shifted = False
+     for idx, day in enumerate(days):
++        if day == "SP":
++            spring_shifted = True
+         is_retry = idx > 0 and days[idx - 1] == day
+         if is_retry:
+             continue
+-        slots.append(f"{day}@09:00")
++        local = "10:00" if spring_shifted else "09:00"
++        slots.append(f"{day}@{local}")
+     return slots

@@ -1,0 +1,81 @@
+{
+  "projectId": "CCREF",
+  "callbacks": [
+    {
+      "id": "01DEMO_CB_LIVE_RETRY000001",
+      "recipientId": "01DEMO_CBREC_REFUNDS000002",
+      "sourceCloseCallId": "01DEMO_CC_BILL_01_LIVE0001",
+      "sourceProjectId": "CCBILL",
+      "targetProjectId": "CCREF",
+      "lesson": "Retrying the same payment operation must have only one effect.",
+      "proposedFix": "Allow at most one capture per order.",
+      "faultVectorName": "Retry & idempotency",
+      "areaName": "payment-client",
+      "status": "sent",
+      "matchInfo": {
+        "method": "clues",
+        "reasons": ["Shared area \"payment-client\""],
+        "computedBy": "acc_admin"
+      },
+      "deliveredAt": "2026-12-14T00:00:00.000Z",
+      "response": null,
+      "responseText": null,
+      "sharedBackAt": null,
+      "exposureCheck": {
+        "id": "01DEMO_EC_REFUNDS000000001",
+        "recipientId": "01DEMO_CBREC_REFUNDS000002",
+        "status": "done",
+        "title": "From cited docs and records",
+        "isDraft": true,
+        "needsRecheck": false,
+        "applies": {
+          "verdict": "yes",
+          "explanation": "Refunds requires safe single-effect retries.",
+          "citations": [
+            {
+              "sourceRef": "confluence:page:202",
+              "title": "Partial Capture & Split Settlement",
+              "quote": "Retrying one capture must have only one effect",
+              "version": 1,
+              "updatedAt": "2026-12-14T00:00:00.000Z"
+            }
+          ],
+          "openQuestion": null
+        },
+        "fit": {
+          "verdict": "conflicts",
+          "explanation": "Conflicts with split-shipment capture rules allowing a separate capture per shipment.",
+          "citations": [
+            {
+              "sourceRef": "confluence:page:202",
+              "title": "Partial Capture & Split Settlement",
+              "quote": "allow a separate authorized capture for each shipment on one order",
+              "version": 1,
+              "updatedAt": "2026-12-14T00:00:00.000Z"
+            }
+          ],
+          "openQuestion": null
+        },
+        "protection": {
+          "summary": "No matching safeguard found in the records checked.",
+          "safeguards": []
+        },
+        "sourcesChecked": [
+          {
+            "sourceRef": "confluence:page:202",
+            "title": "Partial Capture & Split Settlement",
+            "version": 1,
+            "updatedAt": "2026-12-14T00:00:00.000Z"
+          }
+        ],
+        "gaps": [],
+        "checkedAt": "2026-12-14T00:05:00.000Z",
+        "confirmedBy": null,
+        "confirmedAt": null
+      },
+      "contrastPair": null,
+      "isDemo": true
+    }
+  ],
+  "graphFallbackNotice": "Couldn't check the Teamwork Graph; used Jira data."
+}

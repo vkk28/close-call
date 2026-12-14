@@ -1,0 +1,27 @@
+{
+  "name": "@close-call/map-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build"
+  },
+  "dependencies": {
+    "@atlaskit/tokens": "^20.15.1",
+    "@close-call/contracts": "*",
+    "@close-call/core": "*",
+    "@forge/bridge": "^7.5.0",
+    "d3-scale": "^4.0.3",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/d3-scale": "^4.0.9",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "react-test-renderer": "^18.3.1",
+    "vite": "^6.2.1"
+  }
+}

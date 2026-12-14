@@ -1,0 +1,176 @@
+{
+  "before": {
+    "original": {
+      "selected": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_retry",
+        "tests.test_operations.Operations::test_second",
+        "tests.test_total.Totals::test_total"
+      ],
+      "failed": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_retry"
+      ],
+      "outcome": "fail"
+    },
+    "overcorrection": {
+      "selected": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_retry",
+        "tests.test_operations.Operations::test_second",
+        "tests.test_total.Totals::test_total"
+      ],
+      "failed": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_second",
+        "tests.test_total.Totals::test_total"
+      ],
+      "outcome": "fail"
+    },
+    "corrected": {
+      "selected": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_retry",
+        "tests.test_operations.Operations::test_second",
+        "tests.test_total.Totals::test_total"
+      ],
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "moved": {
+    "original": {
+      "selected": [
+        "tests.test_total.Totals::test_total"
+      ],
+      "failed": [],
+      "outcome": "pass"
+    },
+    "overcorrection": {
+      "selected": [
+        "tests.test_total.Totals::test_total"
+      ],
+      "failed": [
+        "tests.test_total.Totals::test_total"
+      ],
+      "outcome": "fail"
+    },
+    "corrected": {
+      "selected": [
+        "tests.test_total.Totals::test_total"
+      ],
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "direct": {
+    "original": {
+      "selected": [
+        "tests.operations_check.Operations::test_both",
+        "tests.operations_check.Operations::test_retry",
+        "tests.operations_check.Operations::test_second"
+      ],
+      "failed": [
+        "tests.operations_check.Operations::test_both",
+        "tests.operations_check.Operations::test_retry"
+      ],
+      "outcome": "fail"
+    },
+    "overcorrection": {
+      "selected": [
+        "tests.operations_check.Operations::test_both",
+        "tests.operations_check.Operations::test_retry",
+        "tests.operations_check.Operations::test_second"
+      ],
+      "failed": [
+        "tests.operations_check.Operations::test_both",
+        "tests.operations_check.Operations::test_second"
+      ],
+      "outcome": "fail"
+    },
+    "corrected": {
+      "selected": [
+        "tests.operations_check.Operations::test_both",
+        "tests.operations_check.Operations::test_retry",
+        "tests.operations_check.Operations::test_second"
+      ],
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "weakened": {
+    "original": {
+      "selected": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_retry",
+        "tests.test_operations.Operations::test_second",
+        "tests.test_total.Totals::test_total"
+      ],
+      "failed": [],
+      "outcome": "pass"
+    },
+    "overcorrection": {
+      "selected": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_retry",
+        "tests.test_operations.Operations::test_second",
+        "tests.test_total.Totals::test_total"
+      ],
+      "failed": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_second",
+        "tests.test_total.Totals::test_total"
+      ],
+      "outcome": "fail"
+    },
+    "corrected": {
+      "selected": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_retry",
+        "tests.test_operations.Operations::test_second",
+        "tests.test_total.Totals::test_total"
+      ],
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "restored": {
+    "original": {
+      "selected": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_retry",
+        "tests.test_operations.Operations::test_second",
+        "tests.test_total.Totals::test_total"
+      ],
+      "failed": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_retry"
+      ],
+      "outcome": "fail"
+    },
+    "overcorrection": {
+      "selected": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_retry",
+        "tests.test_operations.Operations::test_second",
+        "tests.test_total.Totals::test_total"
+      ],
+      "failed": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_second",
+        "tests.test_total.Totals::test_total"
+      ],
+      "outcome": "fail"
+    },
+    "corrected": {
+      "selected": [
+        "tests.test_operations.Operations::test_both",
+        "tests.test_operations.Operations::test_retry",
+        "tests.test_operations.Operations::test_second",
+        "tests.test_total.Totals::test_total"
+      ],
+      "failed": [],
+      "outcome": "pass"
+    }
+  }
+}

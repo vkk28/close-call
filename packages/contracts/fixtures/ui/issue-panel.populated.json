@@ -1,0 +1,81 @@
+{
+  "issueId": "10101",
+  "projectId": "CCBILL",
+  "closeCalls": [
+    {
+      "id": "01DEMO_CC_BILL_01_LIVE0001",
+      "projectId": "CCBILL",
+      "issueId": "10101",
+      "areaId": "01DEMO_AREA_PAY_CLIENT0001",
+      "areaName": "payment-client",
+      "faultVectorId": "01CCFV00000000000000000001",
+      "faultVectorKey": "retry_idempotency",
+      "faultVectorName": "Retry & idempotency",
+      "consequence": "Subscribers charged twice on renewal retry when idempotency key is regenerated",
+      "impactClass": "money",
+      "saveLayerId": "01CCLAYER00000000000000005",
+      "saveLayerName": "Human review",
+      "path": [
+        { "layerId": "01CCLAYER00000000000000002", "outcome": "passed" },
+        { "layerId": "01CCLAYER00000000000000003", "outcome": "passed" },
+        { "layerId": "01CCLAYER00000000000000004", "outcome": "passed" },
+        { "layerId": "01CCLAYER00000000000000005", "outcome": "stopped" }
+      ],
+      "status": "confirmed",
+      "origin": "explicit",
+      "agentAuthored": true,
+      "aiReviewPassed": true,
+      "confidence": 0.94,
+      "catcherDisplay": "Priya (sample)",
+      "catcherHidden": false,
+      "confidential": false,
+      "occurredAt": "2026-12-12T10:00:00.000Z",
+      "confirmedAt": "2026-12-12T10:02:00.000Z",
+      "protectionStatus": "protection_lost",
+      "openHoleCount": 2,
+      "isDemo": true
+    }
+  ],
+  "suggestions": [
+    {
+      "id": "01DEMO_CC_PENDING_SUG00001",
+      "projectId": "CCBILL",
+      "issueId": "10101",
+      "consequence": "Pending demo suggestion: retry handler could charge twice on gateway timeout",
+      "impactClass": "money",
+      "areaId": "01DEMO_AREA_PAY_CLIENT0001",
+      "areaName": "payment-client",
+      "areaAlternatives": [{ "id": "01DEMO_AREA_RENEWALS000002", "name": "billing-renewals" }],
+      "areaReason": "Matched area \"payment-client\" via clues: src/payment-client/retry.ts",
+      "faultVectorId": "01CCFV00000000000000000001",
+      "faultVectorKey": "retry_idempotency",
+      "caughtByLayerId": "01CCLAYER00000000000000005",
+      "shouldHaveLayerIds": ["01CCLAYER00000000000000002", "01CCLAYER00000000000000004"],
+      "catcherAccountId": "acc_admin",
+      "catcherDisplay": "You",
+      "origin": "explicit",
+      "confidence": 0.91,
+      "rulesOnlyNotice": false,
+      "needsCatcherInput": false,
+      "visibleOnlyToYou": true,
+      "canCreateJiraComponent": true,
+      "isDemo": true,
+      "occurredAt": "2026-12-14T00:00:00.000Z"
+    }
+  ],
+  "advisories": [
+    {
+      "areaName": "payment-client",
+      "faultVectorName": "Retry & idempotency",
+      "protectionLost": true,
+      "message": "Protection lost for Retry & idempotency on payment-client. 4 close calls in 90 days. Open hole: CCBILL-312.",
+      "openHoleIds": ["01DEMO_HOLE_LIVE_TESTS0001"],
+      "openHoleArtifactRefs": ["CCBILL-312"],
+      "matchedBy": ["src/payment-client/retry.ts"]
+    }
+  ],
+  "foreshadowing": null,
+  "restrictedCount": 1,
+  "budgetExhausted": false,
+  "notices": []
+}

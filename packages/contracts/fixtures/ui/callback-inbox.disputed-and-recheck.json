@@ -1,0 +1,89 @@
+{
+  "projectId": "CCCHK",
+  "callbacks": [
+    {
+      "id": "01DEMO_CB_DISPUTED00000001",
+      "recipientId": "01DEMO_CBREC_CHK0000000001",
+      "sourceCloseCallId": "01DEMO_CC_BILL_01_LIVE0001",
+      "sourceProjectId": "CCBILL",
+      "targetProjectId": "CCCHK",
+      "lesson": "Retrying the same payment operation must have only one effect.",
+      "proposedFix": null,
+      "faultVectorName": "Retry & idempotency",
+      "areaName": "payment-client",
+      "status": "sent",
+      "matchInfo": {
+        "method": "clues",
+        "reasons": ["Shared area name payment-client", "Matching code clues"],
+        "computedBy": "acc_admin"
+      },
+      "deliveredAt": "2026-12-14T00:00:00.000Z",
+      "response": "adapt",
+      "responseText": "Checkout retries per attempt on partial network reads.",
+      "sharedBackAt": "2026-12-14T00:10:00.000Z",
+      "exposureCheck": {
+        "id": "01DEMO_EC_CHK0000000000001",
+        "recipientId": "01DEMO_CBREC_CHK0000000001",
+        "status": "done",
+        "title": "From cited docs and records",
+        "isDraft": true,
+        "needsRecheck": true,
+        "applies": {
+          "verdict": "yes",
+          "explanation": "Payment Retry Rules documents idempotent retry keys.",
+          "citations": [
+            {
+              "sourceRef": "confluence:page:2001",
+              "title": "Payment Retry Rules",
+              "quote": "Every retry sends an idempotency key.",
+              "version": 2,
+              "updatedAt": "2026-12-14T00:00:00.000Z"
+            }
+          ],
+          "openQuestion": null
+        },
+        "fit": {
+          "verdict": "unknown",
+          "explanation": "No fix proposed.",
+          "citations": [],
+          "openQuestion": "Does Checkout allow multiple captures per order?"
+        },
+        "protection": {
+          "summary": "No matching safeguard found in the records checked.",
+          "safeguards": []
+        },
+        "sourcesChecked": [
+          {
+            "sourceRef": "confluence:page:2001",
+            "title": "Payment Retry Rules",
+            "version": 2,
+            "updatedAt": "2026-12-14T00:00:00.000Z"
+          }
+        ],
+        "gaps": ["Source page edited since check; recheck required."],
+        "checkedAt": "2026-12-14T00:05:00.000Z",
+        "confirmedBy": null,
+        "confirmedAt": null
+      },
+      "contrastPair": {
+        "id": "01DEMO_PAIR_DISPUTED000001",
+        "recipientId": "01DEMO_CBREC_CHK0000000001",
+        "callbackId": "01DEMO_CB_DISPUTED00000001",
+        "status": "disputed",
+        "examples": [
+          { "label": "Retry of same operation", "sequence": ["A", "A"], "expected": ["A"] },
+          { "label": "Two distinct operations", "sequence": ["A", "B"], "expected": ["A", "B"] }
+        ],
+        "rationaleShared": "Disputed scope boundary pending area owner review.",
+        "receiverEvidence": null,
+        "targetIssueId": "10011",
+        "receiverApprovedBy": "acc_chk_lead",
+        "sourceAcceptedBy": null,
+        "createdAt": "2026-12-14T00:12:00.000Z",
+        "updatedAt": "2026-12-14T00:15:00.000Z"
+      },
+      "isDemo": true
+    }
+  ],
+  "graphFallbackNotice": "Couldn't check the Teamwork Graph; used Jira data."
+}

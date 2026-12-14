@@ -1,0 +1,35 @@
+{
+  "name": "close-call-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "apps/main/static/map-ui"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "tsc -b tsconfig.json && tsc --noEmit -p apps/main/tsconfig.json && tsc --noEmit -p apps/bitbucket/tsconfig.json",
+    "lint": "eslint . && node scripts/check-ui-tokens.mjs",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "eval:rules": "node --import tsx evaluation/run-rules.ts",
+    "validate:manifests": "node scripts/validate-manifests.mjs",
+    "check": "npm run typecheck && npm run lint && npm run validate:manifests && npm run test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "@forge/cli": "^16.1.0",
+    "@types/node": "^22.13.10",
+    "@vitest/coverage-v8": "^4.0.0",
+    "eslint": "^9.22.0",
+    "prettier": "^3.5.3",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.1",
+    "vitest": "^4.0.0",
+    "yaml": "^2.7.0"
+  }
+}

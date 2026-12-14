@@ -1,0 +1,11 @@
+--- a/inventory.py
++++ b/inventory.py
+@@ -9,7 +9,7 @@
+     for req_id in requests:
+         if len(reserved) == 2:
+             break
+-        if req_id in reserved:
++        if reserved:
+             continue
+         reserved.append(req_id)
+     return reserved, initial_stock - len(reserved) * unit_qty

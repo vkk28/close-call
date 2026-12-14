@@ -1,0 +1,98 @@
+image: python:3.12-bookworm
+
+pipelines:
+  default:
+    - step:
+        name: "Run tests with JUnit report"
+        caches:
+          - pip
+        script:
+          - pip install pytest
+          - mkdir -p test-results
+          - python -m pytest --junit-xml=test-results/junit.xml
+        artifacts:
+          - test-results/**
+
+  custom:
+    close-call-replay:
+      - variables:
+          - name: CC_CHALLENGE_ID
+          - name: CC_RUN_ID
+      - parallel:
+          - step:
+              name: "Close Call replay: corrected"
+              caches:
+                - pip
+              script:
+                - |
+                  set -euo pipefail
+                  if ! echo "$CC_CHALLENGE_ID" | grep -Eq '^[A-Za-z0-9_-]{1,40}$'; then
+                    echo "Invalid CC_CHALLENGE_ID"; exit 1
+                  fi
+                  if ! echo "$CC_RUN_ID" | grep -Eq '^[A-Za-z0-9_-]{1,40}$'; then
+                    echo "Invalid CC_RUN_ID"; exit 1
+                  fi
+                  pip install pytest
+                  mkdir -p test-results test-results/direct
+                  bash -c "${CC_TEST_COMMAND:-python -m pytest --junit-xml=test-results/junit.xml}" || test $? -eq 1
+                  if [ -f tests/operations_check.py ] && [ -n "${CC_DIRECT_TEST_COMMAND:-}" ]; then
+                    bash -c "$CC_DIRECT_TEST_COMMAND" || test $? -eq 1
+                  fi
+              artifacts:
+                - test-results/**
+
+          - step:
+              name: "Close Call replay: original"
+              caches:
+                - pip
+              script:
+                - |
+                  set -euo pipefail
+                  if ! echo "$CC_CHALLENGE_ID" | grep -Eq '^[A-Za-z0-9_-]{1,40}$'; then
+                    echo "Invalid CC_CHALLENGE_ID"; exit 1
+                  fi
+                  if ! echo "$CC_RUN_ID" | grep -Eq '^[A-Za-z0-9_-]{1,40}$'; then
+                    echo "Invalid CC_RUN_ID"; exit 1
+                  fi
+                  pip install pytest
+                  mkdir -p test-results test-results/direct
+                  PATCH_FILE=".closecall/challenges/${CC_CHALLENGE_ID}/original.patch"
+                  if [ ! -f "$PATCH_FILE" ] || ! git apply --check "$PATCH_FILE"; then
+                    echo "patch_did_not_apply" > test-results/patch-did-not-apply.txt
+                    exit 0
+                  fi
+                  git apply "$PATCH_FILE"
+                  bash -c "${CC_TEST_COMMAND:-python -m pytest --junit-xml=test-results/junit.xml}" || test $? -eq 1
+                  if [ -f tests/operations_check.py ] && [ -n "${CC_DIRECT_TEST_COMMAND:-}" ]; then
+                    bash -c "$CC_DIRECT_TEST_COMMAND" || test $? -eq 1
+                  fi
+              artifacts:
+                - test-results/**
+
+          - step:
+              name: "Close Call replay: overcorrection"
+              caches:
+                - pip
+              script:
+                - |
+                  set -euo pipefail
+                  if ! echo "$CC_CHALLENGE_ID" | grep -Eq '^[A-Za-z0-9_-]{1,40}$'; then
+                    echo "Invalid CC_CHALLENGE_ID"; exit 1
+                  fi
+                  if ! echo "$CC_RUN_ID" | grep -Eq '^[A-Za-z0-9_-]{1,40}$'; then
+                    echo "Invalid CC_RUN_ID"; exit 1
+                  fi
+                  pip install pytest
+                  mkdir -p test-results test-results/direct
+                  PATCH_FILE=".closecall/challenges/${CC_CHALLENGE_ID}/overcorrection.patch"
+                  if [ ! -f "$PATCH_FILE" ] || ! git apply --check "$PATCH_FILE"; then
+                    echo "patch_did_not_apply" > test-results/patch-did-not-apply.txt
+                    exit 0
+                  fi
+                  git apply "$PATCH_FILE"
+                  bash -c "${CC_TEST_COMMAND:-python -m pytest --junit-xml=test-results/junit.xml}" || test $? -eq 1
+                  if [ -f tests/operations_check.py ] && [ -n "${CC_DIRECT_TEST_COMMAND:-}" ]; then
+                    bash -c "$CC_DIRECT_TEST_COMMAND" || test $? -eq 1
+                  fi
+              artifacts:
+                - test-results/**

@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+coverage/
+.env
+.env.*
+*.log
+*.tsbuildinfo
+.DS_Store
+demo-repo/.venv/
+demo-repo/**/__pycache__/
+demo-repo/test-results/
+demo-repo/.pytest_cache/

@@ -1,0 +1,81 @@
+# Close Call replay pipeline snippet (add under `pipelines.custom` in bitbucket-pipelines.yml)
+# Required repository variable:
+#   CC_TEST_COMMAND         e.g. "python -m pytest --junit-xml=test-results/junit.xml"
+# Optional repository variable (for direct-path discovery diagnosis):
+#   CC_DIRECT_TEST_COMMAND  e.g. "python -m pytest tests/operations_check.py --junit-xml=test-results/direct/junit.xml"
+
+pipelines:
+  custom:
+    close-call-replay:
+      - variables:
+          - name: CC_CHALLENGE_ID
+          - name: CC_RUN_ID
+      - parallel:
+          - step:
+              name: "Close Call replay: corrected"
+              script:
+                - |
+                  set -euo pipefail
+                  if ! echo "$CC_CHALLENGE_ID" | grep -Eq '^[A-Za-z0-9_-]{1,40}$'; then
+                    echo "Invalid CC_CHALLENGE_ID format"; exit 1
+                  fi
+                  if ! echo "$CC_RUN_ID" | grep -Eq '^[A-Za-z0-9_-]{1,40}$'; then
+                    echo "Invalid CC_RUN_ID format"; exit 1
+                  fi
+                  mkdir -p test-results test-results/direct
+                  bash -c "$CC_TEST_COMMAND" || test $? -eq 1
+                  if [ -n "${CC_DIRECT_TEST_COMMAND:-}" ]; then
+                    bash -c "$CC_DIRECT_TEST_COMMAND" || test $? -eq 1
+                  fi
+              artifacts:
+                - test-results/**
+
+          - step:
+              name: "Close Call replay: original"
+              script:
+                - |
+                  set -euo pipefail
+                  if ! echo "$CC_CHALLENGE_ID" | grep -Eq '^[A-Za-z0-9_-]{1,40}$'; then
+                    echo "Invalid CC_CHALLENGE_ID format"; exit 1
+                  fi
+                  if ! echo "$CC_RUN_ID" | grep -Eq '^[A-Za-z0-9_-]{1,40}$'; then
+                    echo "Invalid CC_RUN_ID format"; exit 1
+                  fi
+                  mkdir -p test-results test-results/direct
+                  PATCH_FILE=".closecall/challenges/${CC_CHALLENGE_ID}/original.patch"
+                  if [ ! -f "$PATCH_FILE" ] || ! git apply --check "$PATCH_FILE"; then
+                    echo "patch_did_not_apply" > test-results/patch-did-not-apply.txt
+                    exit 0
+                  fi
+                  git apply "$PATCH_FILE"
+                  bash -c "$CC_TEST_COMMAND" || test $? -eq 1
+                  if [ -n "${CC_DIRECT_TEST_COMMAND:-}" ]; then
+                    bash -c "$CC_DIRECT_TEST_COMMAND" || test $? -eq 1
+                  fi
+              artifacts:
+                - test-results/**
+
+          - step:
+              name: "Close Call replay: overcorrection"
+              script:
+                - |
+                  set -euo pipefail
+                  if ! echo "$CC_CHALLENGE_ID" | grep -Eq '^[A-Za-z0-9_-]{1,40}$'; then
+                    echo "Invalid CC_CHALLENGE_ID format"; exit 1
+                  fi
+                  if ! echo "$CC_RUN_ID" | grep -Eq '^[A-Za-z0-9_-]{1,40}$'; then
+                    echo "Invalid CC_RUN_ID format"; exit 1
+                  fi
+                  mkdir -p test-results test-results/direct
+                  PATCH_FILE=".closecall/challenges/${CC_CHALLENGE_ID}/overcorrection.patch"
+                  if [ ! -f "$PATCH_FILE" ] || ! git apply --check "$PATCH_FILE"; then
+                    echo "patch_did_not_apply" > test-results/patch-did-not-apply.txt
+                    exit 0
+                  fi
+                  git apply "$PATCH_FILE"
+                  bash -c "$CC_TEST_COMMAND" || test $? -eq 1
+                  if [ -n "${CC_DIRECT_TEST_COMMAND:-}" ]; then
+                    bash -c "$CC_DIRECT_TEST_COMMAND" || test $? -eq 1
+                  fi
+              artifacts:
+                - test-results/**
