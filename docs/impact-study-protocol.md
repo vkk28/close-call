@@ -1,99 +1,71 @@
 # Close Call Impact & Usability Study Protocol
 
-> **Current status:** `protocol_ready_no_human_sessions` — No independent human study sessions have been conducted or imported yet. This document defines the pre-registered protocol and anonymized analysis workflow (`evaluation/study-analyzer.ts`) so consented pilot sessions can be evaluated without bias, blame, or fabricated claims.
+> **Current status:** `protocol_ready_no_human_sessions` — No independent human study sessions have been conducted or imported yet. This document defines the pre-registered protocol, facilitator kit ([`docs/study-kit/facilitator-script.md`](study-kit/facilitator-script.md)), empty anonymized template ([`docs/study-kit/anonymized-template.json`](study-kit/anonymized-template.json)), and Zod-validated CLI analyzer (`evaluation/study-analyzer.ts`) so consented pilot sessions can be evaluated reproducibly without bias, blame, or fabricated claims.
 
 ## Purpose & Scientific Honesty Rules
 
-This protocol measures whether Close Call helps engineers diagnose lost protection, transfer behavioral lessons across teams, and understand evidence states faster and more accurately than ordinary tools.
+This protocol measures whether Close Call helps engineers understand protection states on first use, diagnose lost protection accurately without overcorrection, and transfer behavioral lessons across teams without verbal handoffs.
 
-To preserve trust and honesty:
+1. **No fabricated data.** Never fabricate participants, quotes, hypothetical prevented-outage dollar savings, or extrapolate pilot task results into production outage claims.
+2. **Exact denominators — never drop unsuccessful attempts.** Every summary reports exact `n`, numerator/denominator counts, wrong answers, timeouts, medians, and paired deltas.
+3. **Zero personal attribution.** Participant logs use anonymized codes (`P01`–`P9999`) validated by Zod (`/^P\d{2,4}$/`). Names, emails, Atlassian account IDs, and employer identifiers are rejected by the analyzer. Keep participant-level records private outside Git.
+4. **Explicit quote consent.** Direct participant quotes may be published only when `quotePublicationConsent: true` is recorded with explicit written permission.
+5. **No performance evaluation.** Study tasks evaluate tool clarity and diagnostic workflow, never individual engineer skill or productivity.
 
-1. **No fabricated data.** Never estimate hypothetical prevented-outage dollar savings or extrapolate pilot task results into production outage claims.
-2. **Exact denominators.** Every summary reports exact `n`, numerator/denominator counts, medians, and paired deltas rather than selective anecdotes.
-3. **Zero personal attribution.** Participant logs use anonymized codes (`P01`–`P9999`) validated by Zod (`/^P\d{2,4}$/`). Names, emails, Atlassian account IDs, and employer identifiers are never stored in session files.
-4. **No performance evaluation.** Study tasks measure tool clarity and diagnostic workflow, never individual engineer skill or productivity.
+---
+
+## Pre-Registered Time Limits, Incomplete Pairs & Outcome Rules
+
+| Rule | Specification |
+| --- | --- |
+| **Execution order** | Run **Study C first** (uncoached first impression), then **Study A** (crossover), then **Study B** (cross-team transfer). |
+| **Target sample size** | 8–12 independent consented participants if available; a smaller transparently reported pilot is accepted. |
+| **Time limits** | Study C: **300s (5 min)**; Study A: **600s (10 min) per arm**; Study B: **600s (10 min)**. |
+| **Timeouts & wrong answers** | Timeouts are marked `timedOut: true`, capped at `timeLimitSeconds` in median/paired time summaries, counted as `diagnosedCorrectly: false`, and reported explicitly under `timedOutCount`. Incorrect non-timed-out answers are reported explicitly under `wrongAnswers`. Neither is ever silently dropped. |
+| **Incomplete Study A pairs** | If a participant completes only one arm, that record stays in the overall arm denominator (`ordinaryTools.n` or `closeCall.n`) and is listed in `pairedComparison.incompleteParticipants`. Paired deltas (`medianPairedSecondsDelta`, paired accuracy counts) are computed strictly over complete pairs (`completePairs`). |
+| **Duplicate records** | Duplicate `(participantCode, arm)`, duplicate `(participantCode, taskId)` in Study A, or duplicate `participantCode` in Study B / Study C are rejected with a hard validation error. |
+| **Primary vs. secondary outcomes (Study A)** | Original measures (`secondsToDiagnose`, `diagnosedCorrectly`, `proposedOvercorrection`, `preservedLegitimateException`) are preserved unchanged. **Secondary outcome:** `secondaryCorrectMechanismAndPreservedException` counts participants who completed within the time limit, identified the correct mechanism (`diagnosedCorrectly: true`), avoided overcorrection (`proposedOvercorrection: false`), **and** preserved the legitimate exception (`preservedLegitimateException: true`). |
+
+---
+
+## Study C (Run First): Zero-Walkthrough First-Impression Usability
+
+- **Design:** First-time user opens Close Call with **no verbal walkthrough or coaching** (either Read-Only Example Workspace or fresh seeded project).
+- **Task (300s limit):** Reproduce a passing-test blind spot, inspect a Protection Claim Card, and explain the difference between a historical milestone (`Demonstrated` once) and current protection (`Lost` or `Stale`).
+- **Recorded fields:** `secondsToFirstInsight`, `timedOut`, `completedCoreWorkflow`, `understoodProtectionStates`, `confusionNotes` (max 240 chars each), `quotePublicationConsent`.
 
 ---
 
 ## Study A: Randomized Crossover — Lost Protection Diagnosis
 
-- **Design:** Within-subject randomized crossover (`control_first` vs `close_call_first`) on two matched protection-loss scenarios (e.g., billing retry discovery gap vs inventory over-reservation weakened assertion).
-- **Arms:**
+- **Design:** Within-subject randomized crossover balancing **both arm order** (`control_first` vs `close_call_first`) **and matched task assignment** (`billing_retry` vs `inventory_reservation`) across four balanced slots (see [`facilitator-script.md`](study-kit/facilitator-script.md)).
+- **Arms (600s limit each):**
   - `ordinary_tools`: Repository history, pytest output, Jira issue, and Confluence specification without Close Call.
   - `close_call`: Defense Map, Protection Claim Card, Protection Loss Investigation (revision interval + mechanism), and Counterexample Playground.
-- **Recorded fields per arm:**
-  - `secondsToDiagnose` (non-negative seconds to identify the losing revision range and failure mechanism)
-  - `diagnosedCorrectly` (boolean: correctly identified why protection was lost)
-  - `proposedOvercorrection` (boolean: proposed fix broke a legitimate exception)
-  - `preservedLegitimateException` (boolean: proposed fix kept the documented legitimate exception passing)
-- **Primary comparisons:** Paired difference in `medianSecondsToDiagnose` (`ordinaryTools - closeCall`), proportion diagnosed accurately, and overcorrection avoidance rate.
+- **Recorded fields:** `participantCode`, `arm`, `order`, `taskId`, `secondsToDiagnose`, `timeLimitSeconds`, `timedOut`, `diagnosedCorrectly`, `proposedOvercorrection`, `preservedLegitimateException`.
 
 ---
 
 ## Study B: Cross-Team Behavioral Knowledge Transfer
 
-- **Design:** A participant working in a sibling service (e.g., Refunds or Checkout) modifies code that shares an underlying behavioral hazard with a prior Billing close call.
-- **Condition:** The participant receives no direct verbal handoff from the original team; they rely on Close Call's Cross-Team Verification Matrix, Dependencies & Drift view, and IDE MCP `query_org_memory`.
-- **Recorded fields:**
-  - `discoveredPriorLessonWithoutDirectContact` (boolean)
-  - `appliedLessonCorrectly` (boolean: verified their own service against the shared behavioral constraint without breaking local exceptions)
-  - `falseWarningRaised` (boolean: flagged a non-issue caused by stale or inapplicable guidance)
+- **Design:** A participant working in a sibling service (Refunds / Checkout) modifies retry behavior without speaking to the original Billing team (600s limit).
+- **MCP Protocol Amendment Rule:** If external MCP is unavailable during a session, the facilitator must document `mcpAvailable: false` and a `protocolAmendmentId` (e.g. `"AMEND-B1-NO-MCP"`) **before** running the modified task via the Defense Map Cross-Team Matrix and Dependencies & Drift views. The analyzer rejects `mcpAvailable: false` without a recorded amendment ID and reports amended sessions explicitly in `limitations`.
+- **Recorded fields:** `participantCode`, `mcpAvailable`, `protocolAmendmentId`, `secondsToComplete`, `timedOut`, `discoveredPriorLessonWithoutDirectContact`, `appliedLessonCorrectly`, `falseWarningRaised`.
 
 ---
 
-## Study C: Zero-Walkthrough First-Impression Usability
+## Running the Reproducible Analyzer
 
-- **Design:** First-time user opens Close Call with no verbal walkthrough or coaching.
-- **Task:** Complete the 60-second counterexample challenge on the Welcome Hero, inspect one Protection Claim Card, and explain the difference between a historical milestone (`Demonstrated` once) and current state (`Lost` or `Stale`).
-- **Recorded fields:**
-  - `secondsToFirstInsight` (time to reproduce a counterexample or locate the lost safeguard)
-  - `completedCoreWorkflow` (boolean)
-  - `understoodProtectionStates` (boolean: accurately distinguished historical proof from current verification)
-  - `confusionNotes` (short de-identified friction notes, max 240 chars each)
+Run against the empty template (verifies `protocol_ready_no_human_sessions`):
 
----
-
-## Running the Anonymized Analyzer
-
-Session logs conform to `StudyDatasetSchema` in [`evaluation/study-analyzer.ts`](../evaluation/study-analyzer.ts).
-
-Example anonymized payload:
-
-```json
-{
-  "studyVersion": "2026.1",
-  "studyA": [
-    {
-      "participantCode": "P01",
-      "arm": "ordinary_tools",
-      "order": "control_first",
-      "secondsToDiagnose": 420,
-      "diagnosedCorrectly": false,
-      "proposedOvercorrection": true,
-      "preservedLegitimateException": false
-    },
-    {
-      "participantCode": "P01",
-      "arm": "close_call",
-      "order": "control_first",
-      "secondsToDiagnose": 115,
-      "diagnosedCorrectly": true,
-      "proposedOvercorrection": false,
-      "preservedLegitimateException": true
-    }
-  ],
-  "studyB": [],
-  "studyC": []
-}
+```sh
+npm run eval:study
 ```
 
-Programmatic evaluation:
+Run against a private anonymized dataset stored outside Git:
 
-```ts
-import { analyzeImpactStudy } from './evaluation/study-analyzer.js';
-
-const summary = analyzeImpactStudy(parsedJson);
-console.log(JSON.stringify(summary, null, 2));
+```sh
+npm run eval:study -- /path/to/anonymized-sessions.json
 ```
 
-When called with empty arrays (`analyzeImpactStudy({})`), the analyzer explicitly outputs `"status": "protocol_ready_no_human_sessions"` and states that no independent human sessions have been imported yet.
+Synthetic test fixtures for the analyzer live exclusively in [`evaluation/eval.test.ts`](../evaluation/eval.test.ts) and are never mixed with participant records.

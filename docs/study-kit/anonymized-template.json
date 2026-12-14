@@ -1,0 +1,11 @@
+{
+  "studyVersion": "2026.2",
+  "protocolLimitsSeconds": {
+    "studyA": 600,
+    "studyB": 600,
+    "studyC": 300
+  },
+  "studyA": [],
+  "studyB": [],
+  "studyC": []
+}

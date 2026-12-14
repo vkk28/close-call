@@ -16,6 +16,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "eval:rules": "node --import tsx evaluation/run-rules.ts",
+    "eval:study": "node --import tsx evaluation/study-analyzer.ts",
     "validate:manifests": "node scripts/validate-manifests.mjs",
     "check": "npm run typecheck && npm run lint && npm run validate:manifests && npm run test"
   },
