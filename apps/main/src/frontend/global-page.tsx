@@ -215,7 +215,9 @@ export function GlobalSettingsApp() {
       setReadiness(r ?? null);
     } catch {
       setSettings(null);
-      setError('Could not load settings. Check your Jira access and try again.');
+      setError(
+        'Could not load settings yet. On a new installation, first-time database setup may still be finishing — wait a few seconds and retry, or check your Jira access.',
+      );
     }
   };
 

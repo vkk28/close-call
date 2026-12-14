@@ -67,6 +67,7 @@ export function App() {
   const [detail, setDetail] = useState<{ holeId: string; section: HoleSection } | null>(null);
   const [excludeCatcherKey, setExcludeCatcherKey] = useState('');
   const [liveSync, setLiveSync] = useState(false);
+  const [slowStartup, setSlowStartup] = useState(false);
   const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
   const lastCell = useRef<HTMLElement | SVGElement | null>(null);
 
@@ -102,6 +103,15 @@ export function App() {
   );
   const map = useRequest(!isSample && liveProjectId ? getMap : null);
   const model = isSample ? SAMPLE_MAP_MODEL : map.data;
+
+  useEffect(() => {
+    if (isSample || !map.loading) {
+      setSlowStartup(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowStartup(true), 3000);
+    return () => clearTimeout(timer);
+  }, [isSample, map.loading]);
 
   // Optional Forge Realtime subscription (#1): strictly disabled in read-only sample mode.
   useEffect(() => {
@@ -333,14 +343,44 @@ export function App() {
         {tab === 'map' ? (
           <>
             {!isSample && map.loading ? (
-              <p className="cc-muted" role="status">
-                Loading defense map...
-              </p>
+              <div role="status">
+                <p className="cc-muted">Loading defense map...</p>
+                {slowStartup ? (
+                  <div className="cc-banner">
+                    <div className="cc-toolbar" style={{ marginBottom: 0 }}>
+                      <span>
+                        Still finishing first-time setup or loading project records. On a fresh
+                        installation, database initialization can take up to 30 seconds — you can
+                        wait, retry, or open the read-only example workspace immediately.
+                      </span>
+                      <button
+                        type="button"
+                        className="cc-btn"
+                        onClick={enterSampleWorkspace}
+                      >
+                        Explore a complete example
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
             ) : null}
             {!isSample && map.failed ? (
-              <RetryNotice retry={map.retry}>
-                Could not load the defense map. Check project access.
-              </RetryNotice>
+              <>
+                <RetryNotice retry={map.retry}>
+                  Could not load the defense map yet. On a new installation, first-time database
+                  setup may still be finishing — wait a moment and try again, or verify Jira project
+                  access.
+                </RetryNotice>
+                <WelcomeHero
+                  onTryChallenge={() => {
+                    setDetail(null);
+                    activateTab('hole');
+                  }}
+                  onExploreExample={enterSampleWorkspace}
+                  onOpenReadiness={() => activateTab('readiness')}
+                />
+              </>
             ) : null}
 
             {model ? (

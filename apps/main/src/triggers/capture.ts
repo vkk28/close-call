@@ -1,7 +1,7 @@
 import { ulid } from 'ulid';
 import { runStage1Rules } from '@close-call/core';
 import { nowUtcSql, type DbClient } from '../platform/db';
-import { ensureMigrated } from '../platform/migrations';
+import { ensureMigrated, extractInstallationScope } from '../platform/migrations';
 import type { JobManager } from '../platform/jobs';
 import { extractTextAndMentionsFromAdf, type ProductApiClient } from '../platform/jiraClient';
 import { createCaptureService, sha256Hex } from '../services/captureService';
@@ -26,8 +26,14 @@ export function createTriggerHandlers(deps: TriggerDeps) {
     productApi: deps.productApi,
   });
 
-  async function onLifecycle(): Promise<{ migrated: string[] }> {
-    const migrated = await ensureMigrated(db, true);
+  async function onLifecycle(
+    event?: Record<string, unknown>,
+    context?: Record<string, unknown>,
+  ): Promise<{ migrated: string[] }> {
+    const migrated = await ensureMigrated(db, {
+      force: true,
+      installationScope: extractInstallationScope(context, event),
+    });
     return { migrated };
   }
 
@@ -36,9 +42,12 @@ export function createTriggerHandlers(deps: TriggerDeps) {
    * Fires on create and update; dedupes on commentId + updated timestamp.
    * Skips self-generated events immediately.
    */
-  async function onJiraComment(event: Record<string, unknown>): Promise<{ enqueued: boolean }> {
+  async function onJiraComment(
+    event: Record<string, unknown>,
+    context?: Record<string, unknown>,
+  ): Promise<{ enqueued: boolean }> {
     if (event['selfGenerated'] === true) return { enqueued: false };
-    await ensureMigrated(db);
+    await ensureMigrated(db, { installationScope: extractInstallationScope(context, event) });
 
     const comment = (event['comment'] ?? {}) as Record<string, unknown>;
     const issue = (event['issue'] ?? {}) as Record<string, unknown>;
@@ -84,9 +93,12 @@ export function createTriggerHandlers(deps: TriggerDeps) {
    * - Bugs found before their fix version shipped (or in QA/staging) -> cc-capture
    * - Incidents / customer-reported bugs -> escapes table + enqueue cc-trace foreshadowing
    */
-  async function onJiraIssue(event: Record<string, unknown>): Promise<{ action: string }> {
+  async function onJiraIssue(
+    event: Record<string, unknown>,
+    context?: Record<string, unknown>,
+  ): Promise<{ action: string }> {
     if (event['selfGenerated'] === true) return { action: 'ignored_self' };
-    await ensureMigrated(db);
+    await ensureMigrated(db, { installationScope: extractInstallationScope(context, event) });
 
     const issue = (event['issue'] ?? {}) as Record<string, unknown>;
     const issueId = String(issue['id'] ?? '');
@@ -153,9 +165,10 @@ export function createTriggerHandlers(deps: TriggerDeps) {
    */
   async function onConfluenceComment(
     event: Record<string, unknown>,
+    context?: Record<string, unknown>,
   ): Promise<{ enqueued: boolean }> {
     if (event['selfGenerated'] === true) return { enqueued: false };
-    await ensureMigrated(db);
+    await ensureMigrated(db, { installationScope: extractInstallationScope(context, event) });
 
     const comment = (event['comment'] ?? {}) as Record<string, unknown>;
     const commentId = String(comment['id'] ?? '');
@@ -200,10 +213,15 @@ export function createTriggerHandlers(deps: TriggerDeps) {
    * cc-capture async consumer (up to 900s):
    * Fetches source text as app, classifies, merges, attributes, extracts clues, infers area, discards text.
    */
-  async function ccCaptureConsumer(event: { body?: Record<string, unknown> }): Promise<{
+  async function ccCaptureConsumer(
+    event: { body?: Record<string, unknown> },
+    context?: Record<string, unknown>,
+  ): Promise<{
     closeCallId: string | null;
   }> {
-    await ensureMigrated(db);
+    await ensureMigrated(db, {
+      installationScope: extractInstallationScope(context, event as Record<string, unknown>),
+    });
     const body = event.body ?? {};
     const product = String(body['product'] ?? 'jira') as 'jira' | 'confluence' | 'bitbucket';
 
@@ -297,8 +315,11 @@ export function createTriggerHandlers(deps: TriggerDeps) {
    * 2. Cleanup: bridge_nonces > 1 day, expired graph_cache, expired fire_drills
    * 3. Enqueue cc-maintenance to recompute clue_stats
    */
-  async function ccDailyScheduled(): Promise<{ cleaned: boolean; hotfixesChecked: number }> {
-    await ensureMigrated(db);
+  async function ccDailyScheduled(
+    event?: Record<string, unknown>,
+    context?: Record<string, unknown>,
+  ): Promise<{ cleaned: boolean; hotfixesChecked: number }> {
+    await ensureMigrated(db, { installationScope: extractInstallationScope(context, event) });
     const nowMs = Date.now();
     const oneDayAgo = nowUtcSql(new Date(nowMs - 24 * 60 * 60 * 1000));
     const nowSql = nowUtcSql(new Date(nowMs));
@@ -356,7 +377,10 @@ export function createTriggerHandlers(deps: TriggerDeps) {
     return { cleaned: true, hotfixesChecked };
   }
 
-  async function ccMaintenanceConsumer(): Promise<{
+  async function ccMaintenanceConsumer(
+    event?: Record<string, unknown>,
+    context?: Record<string, unknown>,
+  ): Promise<{
     updatedClues: number;
     recovered: {
       recoveredJobs: number;
@@ -365,7 +389,7 @@ export function createTriggerHandlers(deps: TriggerDeps) {
       recoveredReplays: number;
     };
   }> {
-    await ensureMigrated(db);
+    await ensureMigrated(db, { installationScope: extractInstallationScope(context, event) });
     const rows = await db.queryRows<{ clue: string; doc_count: number }>(
       'SELECT LOWER(clue) AS clue, COUNT(DISTINCT source_ref) AS doc_count FROM code_clues GROUP BY LOWER(clue)',
     );

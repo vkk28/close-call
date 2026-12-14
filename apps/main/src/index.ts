@@ -26,7 +26,7 @@ import {
 } from '@close-call/contracts';
 import { findCounterexample } from '@close-call/core';
 import { forgeDb } from './platform/db';
-import { ensureMigrated } from './platform/migrations';
+import { ensureMigrated, extractInstallationScope } from './platform/migrations';
 import { createForgeLlmRunner } from './platform/llm';
 import { createForgePermissionGate } from './platform/permissions';
 import { createForgeJobManager } from './platform/jobs';
@@ -535,6 +535,25 @@ function createResolverMap(): Record<string, ResolverFn> {
 const resolverMap = createResolverMap();
 const resolver = new Resolver();
 
+async function ensureSchemaReady(
+  context?: Record<string, unknown>,
+  eventOrPayload?: Record<string, unknown>,
+  force = false,
+): Promise<string[]> {
+  try {
+    return await ensureMigrated(forgeDb, {
+      force,
+      installationScope: extractInstallationScope(context, eventOrPayload),
+    });
+  } catch (err) {
+    const code = err instanceof Error ? err.name : 'Error';
+    console.warn(`[close-call] schema initialization incomplete (${code}); safe to retry`);
+    throw new Error(
+      'Close Call is still finishing first-time setup for this site. Please wait a few seconds and try again.',
+    );
+  }
+}
+
 async function invokeChecked(
   name: string,
   payload: Record<string, unknown>,
@@ -542,7 +561,7 @@ async function invokeChecked(
 ) {
   const viewer = requireViewer(context);
   if (!Object.hasOwn(resolverMap, name)) throw new Error('Unknown resolver.');
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(context, payload);
   const access = createViewerAccess(forgeDb, createForgePermissionGate(), viewer);
   await access.authorize(name, payload);
   return resolverMap[name]!(viewer, payload, context);
@@ -565,18 +584,27 @@ resolver.define('devInvoke', async ({ payload, context }) => {
 export const resolverHandler = resolver.getDefinitions();
 
 // Product triggers
-export const onJiraComment = async (event: Record<string, unknown>) =>
-  buildServices().triggers.onJiraComment(event);
+export const onJiraComment = async (
+  event: Record<string, unknown>,
+  context?: Record<string, unknown>,
+) => buildServices().triggers.onJiraComment(event, context);
 
-export const onJiraIssue = async (event: Record<string, unknown>) =>
-  buildServices().triggers.onJiraIssue(event);
+export const onJiraIssue = async (
+  event: Record<string, unknown>,
+  context?: Record<string, unknown>,
+) => buildServices().triggers.onJiraIssue(event, context);
 
-export const onConfluenceComment = async (event: Record<string, unknown>) =>
-  buildServices().triggers.onConfluenceComment(event);
+export const onConfluenceComment = async (
+  event: Record<string, unknown>,
+  context?: Record<string, unknown>,
+) => buildServices().triggers.onConfluenceComment(event, context);
 
-export const onConfluencePage = async (event: Record<string, unknown>) => {
+export const onConfluencePage = async (
+  event: Record<string, unknown>,
+  context?: Record<string, unknown>,
+) => {
   if (event['selfGenerated'] === true) return { ok: true };
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(context, event);
   const content = (event['content'] ?? {}) as Record<string, unknown>;
   const pageId = String(content['id'] ?? event['pageId'] ?? '');
   if (!pageId) return { ok: true };
@@ -592,29 +620,46 @@ export const onConfluencePage = async (event: Record<string, unknown>) => {
   return { ...marked, ...drift };
 };
 
-export const onLifecycle = async () => buildServices().triggers.onLifecycle();
+export const onLifecycle = async (
+  event?: Record<string, unknown>,
+  context?: Record<string, unknown>,
+) => buildServices().triggers.onLifecycle(event, context);
 
 // Async consumers
-export const ccCaptureConsumer = async (event: { body?: Record<string, unknown> }) =>
-  buildServices().triggers.ccCaptureConsumer(event);
+export const ccCaptureConsumer = async (
+  event: { body?: Record<string, unknown> },
+  context?: Record<string, unknown>,
+) => buildServices().triggers.ccCaptureConsumer(event, context);
 
-export const ccExposureConsumer = async (event: { body?: Record<string, unknown> }) => {
-  await ensureMigrated(forgeDb);
+export const ccExposureConsumer = async (
+  event: { body?: Record<string, unknown> },
+  context?: Record<string, unknown>,
+) => {
+  await ensureSchemaReady(context, event as Record<string, unknown>);
   return buildServices().callbackService.runExposureCheckConsumer(event.body as never);
 };
 
-export const ccBackfillConsumer = async (event: { body?: Record<string, unknown> }) => {
-  await ensureMigrated(forgeDb);
+export const ccBackfillConsumer = async (
+  event: { body?: Record<string, unknown> },
+  context?: Record<string, unknown>,
+) => {
+  await ensureSchemaReady(context, event as Record<string, unknown>);
   return buildServices().backfill.runBackfillBatch(String(event.body?.['jobId'] ?? ''));
 };
 
-export const ccRuleCheckConsumer = async (event: { body?: Record<string, unknown> }) => {
-  await ensureMigrated(forgeDb);
+export const ccRuleCheckConsumer = async (
+  event: { body?: Record<string, unknown> },
+  context?: Record<string, unknown>,
+) => {
+  await ensureSchemaReady(context, event as Record<string, unknown>);
   return buildServices().actions.guardrailService.runRuleCheckConsumer(event.body as never);
 };
 
-export const ccTraceConsumer = async (event: { body?: Record<string, unknown> }) => {
-  await ensureMigrated(forgeDb);
+export const ccTraceConsumer = async (
+  event: { body?: Record<string, unknown> },
+  context?: Record<string, unknown>,
+) => {
+  await ensureSchemaReady(context, event as Record<string, unknown>);
   const b = event.body ?? {};
   return buildServices().callbackService.runForeshadowingFallback({
     incidentRef: String(b['incidentRef'] ?? ''),
@@ -623,10 +668,16 @@ export const ccTraceConsumer = async (event: { body?: Record<string, unknown> })
   });
 };
 
-export const ccMaintenanceConsumer = async () => buildServices().triggers.ccMaintenanceConsumer();
+export const ccMaintenanceConsumer = async (
+  event?: Record<string, unknown>,
+  context?: Record<string, unknown>,
+) => buildServices().triggers.ccMaintenanceConsumer(event, context);
 
-export const ccDemoConsumer = async (event: { body?: Record<string, unknown> }) => {
-  await ensureMigrated(forgeDb);
+export const ccDemoConsumer = async (
+  event: { body?: Record<string, unknown> },
+  context?: Record<string, unknown>,
+) => {
+  await ensureSchemaReady(context, event as Record<string, unknown>);
   const b = (event.body ?? {}) as Parameters<
     ReturnType<typeof createDemoService>['executeDemoLoad']
   >[0];
@@ -635,19 +686,28 @@ export const ccDemoConsumer = async (event: { body?: Record<string, unknown> }) 
 };
 
 // Scheduled triggers
-export const ccDailyScheduled = async () => buildServices().triggers.ccDailyScheduled();
+export const ccDailyScheduled = async (
+  event?: Record<string, unknown>,
+  context?: Record<string, unknown>,
+) => buildServices().triggers.ccDailyScheduled(event, context);
 
-export const ccMonthlyScheduled = async () => {
-  await ensureMigrated(forgeDb);
+export const ccMonthlyScheduled = async (
+  event?: Record<string, unknown>,
+  context?: Record<string, unknown>,
+) => {
+  await ensureSchemaReady(context, event);
   return buildServices().callbackService.runMonthlyCallbackDraft(false);
 };
 
 // Signed web trigger bridge
-export const ccBridgeWebTrigger = async (req: {
-  body?: string;
-  headers?: Record<string, string | string[] | undefined>;
-}) => {
-  await ensureMigrated(forgeDb);
+export const ccBridgeWebTrigger = async (
+  req: {
+    body?: string;
+    headers?: Record<string, string | string[] | undefined>;
+  },
+  context?: Record<string, unknown>,
+) => {
+  await ensureSchemaReady(context);
   return buildServices().bridge.handleWebTriggerRequest(req);
 };
 
@@ -656,63 +716,63 @@ export const actionGetCloseCalls = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.getCloseCalls(requireViewer(ctx, payload), payload);
 };
 export const actionGetDefenseMap = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.getDefenseMap(requireViewer(ctx, payload), payload);
 };
 export const actionGetProtectionStatus = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.getProtectionStatus(requireViewer(ctx, payload), payload);
 };
 export const actionReportCloseCall = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.reportCloseCall(requireViewer(ctx, payload), payload);
 };
 export const actionPreflightAuditDiff = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.preflightAuditDiff(requireViewer(ctx, payload), payload);
 };
 export const actionStartFireDrill = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.startFireDrill(requireViewer(ctx, payload), payload);
 };
 export const actionCompleteFireDrill = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.completeFireDrill(requireViewer(ctx, payload), payload);
 };
 export const actionGetAgentGuardrails = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.getAgentGuardrails(requireViewer(ctx, payload), payload);
 };
 export const actionGetExposureCheck = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.getExposureCheck(
     requireViewer(ctx, payload),
     payload as { callbackId?: string },
@@ -722,7 +782,7 @@ export const actionListCallbacks = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.listCallbacks(
     requireViewer(ctx, payload),
     payload as { projectKey?: string },
@@ -732,7 +792,7 @@ export const actionExplainHole = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.explainHole(
     requireViewer(ctx, payload),
     payload as { holeId?: string },
@@ -742,13 +802,13 @@ export const actionInvestigateChangeRisk = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.investigateChangeRisk(requireViewer(ctx, payload), payload);
 };
 export const actionQueryOrgMemory = async (
   payload: Record<string, unknown>,
   ctx?: Record<string, unknown>,
 ) => {
-  await ensureMigrated(forgeDb);
+  await ensureSchemaReady(ctx, payload);
   return buildServices().actions.queryOrgMemory(requireViewer(ctx, payload), payload);
 };

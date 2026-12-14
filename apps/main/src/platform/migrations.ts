@@ -528,8 +528,43 @@ export const DEFAULT_FV_IDS: Record<string, string> = {
   other: '01CCFV00000000000000000007',
 };
 
+export interface MigrationRunnerLike {
+  enqueue(name: string, statement: string): MigrationRunnerLike;
+  run(): Promise<string[]>;
+}
+
+export interface EnsureMigratedOptions {
+  force?: boolean;
+  installationScope?: string;
+  runner?: MigrationRunnerLike;
+}
+
+const DEFAULT_TEST_SCOPE = '__test_default__';
+const UNSCOPED_FLIGHT_KEY = '__unscoped__';
+
 let extraMigrations: MigrationDef[] = [];
-let migrationsRunInProcess = false;
+const completedScopes = new Set<string>();
+const inFlightByScope = new Map<string, Promise<string[]>>();
+
+export function extractInstallationScope(
+  context?: Record<string, unknown>,
+  eventOrPayload?: Record<string, unknown>,
+): string | undefined {
+  const nested =
+    eventOrPayload?.['context'] && typeof eventOrPayload['context'] === 'object'
+      ? (eventOrPayload['context'] as Record<string, unknown>)
+      : undefined;
+  for (const source of [context, nested, eventOrPayload]) {
+    if (!source) continue;
+    for (const field of ['installContext', 'installationId', 'cloudId']) {
+      const value = source[field];
+      if (typeof value === 'string' && value.trim()) {
+        return value.trim();
+      }
+    }
+  }
+  return undefined;
+}
 
 export function registerAdditionalMigrations(defs: MigrationDef[]): void {
   const existing = new Set(extraMigrations.map((d) => d.name));
@@ -606,25 +641,63 @@ export async function seedDefaults(db: DbClient): Promise<void> {
   }
 }
 
-export async function ensureMigrated(db: DbClient, force = false): Promise<string[]> {
-  if (migrationsRunInProcess && !force) {
+export async function ensureMigrated(
+  db: DbClient,
+  forceOrOptions: boolean | EnsureMigratedOptions = false,
+): Promise<string[]> {
+  const opts: EnsureMigratedOptions =
+    typeof forceOrOptions === 'boolean' ? { force: forceOrOptions } : forceOrOptions;
+  const force = Boolean(opts.force);
+  const scope = opts.installationScope?.trim() || undefined;
+  const cacheKey = scope ?? (completedScopes.has(DEFAULT_TEST_SCOPE) ? DEFAULT_TEST_SCOPE : null);
+  const flightKey = scope ?? UNSCOPED_FLIGHT_KEY;
+
+  if (!force && cacheKey && completedScopes.has(cacheKey)) {
     return [];
   }
-  let runner = migrationRunner;
-  for (const def of getAllMigrations()) {
-    runner = runner.enqueue(def.name, def.statement);
+
+  const existing = inFlightByScope.get(flightKey);
+  if (existing) {
+    return existing;
   }
-  const applied = await runner.run();
-  await seedDefaults(db);
-  migrationsRunInProcess = true;
-  return applied;
+
+  const task = (async () => {
+    let runner: MigrationRunnerLike = opts.runner ?? migrationRunner;
+    for (const def of getAllMigrations()) {
+      runner = runner.enqueue(def.name, def.statement);
+    }
+    const applied = await runner.run();
+    await seedDefaults(db);
+    if (scope) {
+      completedScopes.add(scope);
+    }
+    return applied;
+  })();
+
+  inFlightByScope.set(flightKey, task);
+  try {
+    return await task;
+  } finally {
+    if (inFlightByScope.get(flightKey) === task) {
+      inFlightByScope.delete(flightKey);
+    }
+  }
 }
 
-export function markMigratedForTest(): void {
-  migrationsRunInProcess = true;
+export function isInstallationMigratedForTest(installationScope?: string): boolean {
+  const key = installationScope?.trim() || DEFAULT_TEST_SCOPE;
+  return completedScopes.has(key);
 }
 
-export function resetMigrationStateForTest(): void {
-  migrationsRunInProcess = false;
-  extraMigrations = [];
+export function markMigratedForTest(installationScope?: string): void {
+  const key = installationScope?.trim() || DEFAULT_TEST_SCOPE;
+  completedScopes.add(key);
+}
+
+export function resetMigrationStateForTest(clearExtra = false): void {
+  completedScopes.clear();
+  inFlightByScope.clear();
+  if (clearExtra) {
+    extraMigrations = [];
+  }
 }
