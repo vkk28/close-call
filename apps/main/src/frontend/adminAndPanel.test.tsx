@@ -534,10 +534,10 @@ describe('Manual issue panel', () => {
     type('cc-bf-proj', ' pay, bill ');
     expect(renderedText()).toContain('Ready to scan 2 project(s) (PAY, BILL)');
 
-    // Try box previews classification, shows No data saved, and clears stale result on edit
+    // Try box previews classification, shows No Close Call record created, and clears stale result on edit
     await click('Preview classification');
     expect(text()).toContain('Would suggest a close call');
-    expect(text()).toContain('No data saved');
+    expect(text()).toContain('No Close Call record created');
     change('TextArea', 'cc-try-input', { target: { value: 'edited text' } });
     expect(text()).not.toContain('Would suggest a close call');
 

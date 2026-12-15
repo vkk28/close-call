@@ -13,6 +13,7 @@ export interface InvestigateProtectionLossParams {
   repairArtifactRef: string | null;
   isDemo: boolean;
   revisions: RevisionReplayPoint[];
+  priorRevisionRevisions?: RevisionReplayPoint[];
 }
 
 function classifyMissMechanism(point: RevisionReplayPoint): LossMechanism {
@@ -24,6 +25,16 @@ function classifyMissMechanism(point: RevisionReplayPoint): LossMechanism {
   return 'assertion_weakened';
 }
 
+function sortByCreationOrder(points: RevisionReplayPoint[]): RevisionReplayPoint[] {
+  return [...points].sort((a, b) => {
+    const aOrder = a.createdAt ?? a.recordedAt;
+    const bOrder = b.createdAt ?? b.recordedAt;
+    const cmp = aOrder.localeCompare(bOrder);
+    if (cmp !== 0) return cmp;
+    return a.id.localeCompare(b.id);
+  });
+}
+
 /**
  * Protection loss investigation (#6):
  * Analyzes ordered historical revision replays (normal-build path) to identify exact
@@ -33,8 +44,13 @@ function classifyMissMechanism(point: RevisionReplayPoint): LossMechanism {
 export function investigateProtectionLoss(
   params: InvestigateProtectionLossParams,
 ): ProtectionLossInvestigation {
-  // Keep chronological order; only normal-path revisions define normal-build protection history.
-  const ordered = [...params.revisions].sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
+  // Order by creation time + ID (preserving completion `recordedAt` for display) so an older
+  // passing replay that finishes after a newer miss never fabricates a restoration.
+  const ordered = sortByCreationOrder(params.revisions);
+  const priorOrdered =
+    params.priorRevisionRevisions && params.priorRevisionRevisions.length > 0
+      ? sortByCreationOrder(params.priorRevisionRevisions)
+      : undefined;
   const normalRevisions = ordered.filter((r) => r.path === 'normal');
   const transitions: ProtectionTransitionInterval[] = [];
 
@@ -103,14 +119,22 @@ export function investigateProtectionLoss(
   const lostTransitions = transitions.filter((t) => t.kind === 'lost');
   const latestLost = lostTransitions.at(-1) ?? null;
   const latestNormal = normalRevisions.at(-1) ?? null;
+  const latestEvaluatedNormal =
+    [...normalRevisions]
+      .reverse()
+      .find((r) => r.challengeResult === 'pass' || r.challengeResult === 'miss') ?? null;
 
   let mechanism: LossMechanism = 'none';
   if (latestNormal && latestNormal.challengeResult === 'inconclusive') {
-    mechanism = latestLost ? latestLost.mechanism : 'control_broken';
+    mechanism = latestLost
+      ? latestLost.mechanism
+      : latestEvaluatedNormal?.challengeResult === 'miss'
+        ? classifyMissMechanism(latestEvaluatedNormal)
+        : 'control_broken';
   } else if (latestLost) {
     mechanism = latestLost.mechanism;
-  } else if (latestNormal && latestNormal.challengeResult === 'miss') {
-    mechanism = classifyMissMechanism(latestNormal);
+  } else if (latestEvaluatedNormal && latestEvaluatedNormal.challengeResult === 'miss') {
+    mechanism = classifyMissMechanism(latestEvaluatedNormal);
   }
 
   let headline = 'No protection loss observed in recorded normal-build revisions.';
@@ -132,16 +156,25 @@ export function investigateProtectionLoss(
     if (latestNormal && latestNormal.challengeResult === 'inconclusive') {
       narrative += ' A later replay was inconclusive and cannot clear the prior loss.';
     }
-  } else if (latestNormal && latestNormal.challengeResult === 'miss') {
+  } else if (latestEvaluatedNormal && latestEvaluatedNormal.challengeResult === 'miss') {
     headline = 'Latest normal-build challenge did not reject the recorded defect.';
-    narrative = latestNormal.explanation;
+    narrative = latestEvaluatedNormal.explanation;
+    if (latestNormal && latestNormal.challengeResult === 'inconclusive') {
+      narrative += ' A later replay was inconclusive and cannot clear the prior loss.';
+    }
   } else if (latestNormal && latestNormal.challengeResult === 'inconclusive') {
     headline = 'Latest normal-build replay was inconclusive.';
     narrative = latestNormal.explanation;
   } else if (normalRevisions.length === 0) {
     headline = 'No normal-build replay history recorded yet.';
     narrative =
-      'Run the repository replay pipeline or submit an attested drill to establish a verified baseline.';
+      ordered.some((r) => r.path === 'direct')
+        ? 'Only diagnostic direct-file runs have been recorded so far. Run the normal repository replay pipeline to verify normal-build protection.'
+        : 'Run the repository replay pipeline or submit an attested drill to establish a verified baseline.';
+  } else if (!latestEvaluatedNormal) {
+    headline = 'Normal-build replay is pending evaluation.';
+    narrative =
+      'A replay is queued and has not finished yet. Wait for normal-build results before treating this safeguard as protected.';
   }
 
   return {
@@ -153,6 +186,7 @@ export function investigateProtectionLoss(
     narrative,
     mechanism,
     revisions: ordered,
+    ...(priorOrdered ? { priorRevisionRevisions: priorOrdered } : {}),
     transitions,
     hasMultipleTransitions: transitions.length > 1,
     repairArtifactRef: params.repairArtifactRef,

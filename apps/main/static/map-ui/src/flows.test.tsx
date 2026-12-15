@@ -2,9 +2,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React, { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CallbackInboxResponse, HoleDetail, MapModel } from '@close-call/contracts';
+import type {
+  CallbackInboxResponse,
+  HoleDetail,
+  MapModel,
+  ProtectionLossInvestigation,
+} from '@close-call/contracts';
 import { App } from './App.js';
 import { CallbacksView } from './components/CallbacksView.js';
+import { ProtectionLossInvestigationView } from './components/ProtectionLossInvestigationView.js';
 
 const bridge = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -1311,18 +1317,60 @@ describe('P0 & P1 UI/UX regression checks', () => {
     expect(text(tree.root)).toContain('Policy conflict detected:');
     expect(findButton('Confirm & share back')?.props.disabled).toBe(true);
 
-    // Switching to Adapt previews contrast guidance and enables confirm once note is present
+    // Switching to Adapt previews private draft notice and enables the real Adapt button once note is present
     await act(async () => {
       respSelect.props.onChange({ target: { value: 'adapt' } });
     });
     expect(text(tree.root)).toContain('What Adapt prepares (valid vs. invalid cases):');
+    expect(text(tree.root)).toContain('Saved privately in CCREF first:');
     const noteBox = tree.root.findByProps({
       id: `note-${conflictInbox.callbacks[0]!.recipientId}`,
     });
     await act(async () => {
       noteBox.props.onChange({ target: { value: 'Keep split shipments separate from retries.' } });
     });
-    expect(findButton('Confirm & share back')?.props.disabled).not.toBe(true);
+    const adaptBtn = findButton('Save Adapt & prepare contrast pair');
+    expect(adaptBtn).toBeDefined();
+    expect(adaptBtn!.props.disabled).not.toBe(true);
+
+    // P0-2: Clicking Adapt sends shareBack: false (draft team-only); if proposeContrastPair fails,
+    // show ONE accurate error (no success banner) and retry ONLY proposeContrastPair without re-calling respondToCallback!
+    let proposeAttempts = 0;
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === 'getCallbackInbox') return conflictInbox;
+      if (name === 'respondToCallback') {
+        return {
+          recipientId: conflictInbox.callbacks[0]!.recipientId,
+          response: 'adapt',
+          sharedBackAt: null,
+        };
+      }
+      if (name === 'proposeContrastPair') {
+        proposeAttempts += 1;
+        if (proposeAttempts === 1) throw new Error('temporary failure');
+        return { id: '01PAIRNEW00000000000000001', status: 'proposed' };
+      }
+      return [];
+    });
+
+    await click('Save Adapt & prepare contrast pair');
+    expect(bridge.invoke).toHaveBeenCalledWith('respondToCallback', {
+      recipientId: conflictInbox.callbacks[0]!.recipientId,
+      response: 'adapt',
+      responseText: 'Keep split shipments separate from retries.',
+      shareBack: false,
+    });
+    const afterFailText = text(tree.root);
+    expect(afterFailText).toContain('Adapt draft saved privately for your team, but preparing the contrast pair failed');
+    expect(afterFailText).not.toContain('prepared a draft contrast pair. Review and approve');
+
+    // Retry ONLY the unfinished proposeContrastPair step (respondToCallback stays at 1 call)
+    await click('Retry preparing contrast pair');
+    const respondCalls = bridge.invoke.mock.calls.filter((c) => c[0] === 'respondToCallback');
+    const proposeCalls = bridge.invoke.mock.calls.filter((c) => c[0] === 'proposeContrastPair');
+    expect(respondCalls).toHaveLength(1);
+    expect(proposeCalls).toHaveLength(2);
+    expect(text(tree.root)).toContain('Nothing has been shared with the source team yet.');
 
     // Switching projectId clears unsent edits so they never leak across projects
     await act(async () => {
@@ -1369,11 +1417,189 @@ describe('P0 & P1 UI/UX regression checks', () => {
     await click('Check project setup');
     expect(text(tree.root)).toContain('Project setup & integration readiness');
 
-    // Blind challenge explicit Skip prediction & diagnose path
+    // Blind challenge explicit Skip prediction & diagnose path + P1 reveal heading flip, plain wording, and next-case reset
     await click('Protection gaps & exercise');
     await click('Blind challenge mode');
+    expect(text(tree.root)).toContain('Observed signals (hidden change sealed)');
+    expect(text(tree.root)).toContain('Built-in model · source sealed');
+    expect(text(tree.root)).not.toContain('harmless control');
+    expect(text(tree.root)).not.toContain('Bug caught (FAIL)');
+    expect(text(tree.root)).not.toContain('Valid case protected (FAIL)');
     await click('Skip prediction & diagnose');
     expect(text(tree.root)).toContain('Skipped prediction');
     expect(text(tree.root)).toContain('Evidence diagnosis:');
+    await click('Reveal hidden change');
+    expect(text(tree.root)).toContain('Observed signals (hidden change revealed below)');
+    expect(text(tree.root)).not.toContain('Observed signals (hidden change sealed)');
+    expect(text(tree.root)).toContain('Revealed hidden change:');
+    expect(text(tree.root)).toContain('Built-in model (harmless control)');
+    await click('Start next blind case');
+    expect(text(tree.root)).toContain('Observed signals (hidden change sealed)');
+    expect(text(tree.root)).not.toContain('Revealed hidden change:');
+  });
+
+  it('P0-1 UI: never renders green Protected or Create repair issue for queued or direct-only runs, and never renders $60/duplicate-charge for Inventory retry idempotency', async () => {
+    const baseNonDemoHole: HoleDetail = {
+      ...structuredClone(hole),
+      isDemo: false,
+      artifactRef: null,
+      safeguards: [
+        {
+          ...structuredClone(hole.safeguards[0]!),
+          status: 'unverified',
+          reason: null,
+        },
+      ],
+    };
+
+    // 1. Queued normal replay -> Pending replay (NOT green Protected, NO Create repair issue)
+    const queuedInv: ProtectionLossInvestigation = {
+      holeId: baseNonDemoHole.id,
+      areaName: 'billing-service',
+      faultVectorName: 'Retry idempotency',
+      challengeRevision: 1,
+      headline: 'Normal-build replay is pending evaluation.',
+      narrative: 'A replay is queued and has not finished yet.',
+      mechanism: 'none',
+      revisions: [
+        {
+          id: 'run-queued-1',
+          commitSha: 'q111111',
+          recordedAt: '2026-12-15T10:00:00.000Z',
+          createdAt: '2026-12-15T10:00:00.000Z',
+          normalBuildPassed: null,
+          challengeResult: 'unevaluated',
+          path: 'normal',
+          testsSelected: [],
+          expectedTests: ['tests::test_a'],
+          originalOutcome: 'unchecked',
+          overcorrectionOutcome: 'unchecked',
+          correctedOutcome: 'unchecked',
+          explanation: 'Replay queued; waiting for normal-build results.',
+          provenance: 'ci_confirmed',
+        },
+      ],
+      transitions: [],
+      hasMultipleTransitions: false,
+      repairArtifactRef: null,
+      isDemo: false,
+    };
+
+    await mount(
+      <ProtectionLossInvestigationView hole={baseNonDemoHole} investigation={queuedInv} />,
+    );
+    expect(text(tree.root)).toContain('Pending replay');
+    expect(text(tree.root)).not.toContain('Protected ·');
+    expect(findButton('Create repair issue')).toBeUndefined();
+
+    // 2. Direct-only pass -> Diagnostic only (NOT green Protected, NO Create repair issue)
+    const directOnlyInv: ProtectionLossInvestigation = {
+      ...queuedInv,
+      headline: 'No normal-build replay history recorded yet.',
+      revisions: [
+        {
+          id: 'run-direct-1',
+          commitSha: 'd222222',
+          recordedAt: '2026-12-15T10:05:00.000Z',
+          createdAt: '2026-12-15T10:05:00.000Z',
+          normalBuildPassed: null,
+          challengeResult: 'pass',
+          path: 'direct',
+          testsSelected: ['tests::test_a', 'tests::test_b', 'tests::test_c'],
+          expectedTests: ['tests::test_a', 'tests::test_b', 'tests::test_c'],
+          originalOutcome: 'fail',
+          overcorrectionOutcome: 'fail',
+          correctedOutcome: 'pass',
+          explanation: 'Direct file run rejected both defective variants.',
+          provenance: 'ci_confirmed',
+        },
+      ],
+    };
+    await mount(
+      <ProtectionLossInvestigationView hole={baseNonDemoHole} investigation={directOnlyInv} />,
+    );
+    expect(text(tree.root)).toContain('Diagnostic only');
+    expect(text(tree.root)).toContain('Direct pass (diagnostic)');
+    expect(findButton('Create repair issue')).toBeUndefined();
+
+    // 3. Inventory with real miss & fault vector "Retry idempotency" -> neutral language, NO duplicate charge, NO $60 ledger, NO "4 of 4 passed" fabricated from replay testsSelected
+    const invHole: HoleDetail = {
+      ...baseNonDemoHole,
+      areaName: 'inventory-service',
+      faultVectorName: 'Retry idempotency',
+      consequence: 'Retried stock reservation deducted units twice on timeout.',
+      safeguards: [
+        {
+          ...baseNonDemoHole.safeguards[0]!,
+          status: 'protection_lost',
+          reason: 'Weakened assertion only checked final stock sum.',
+        },
+      ],
+    };
+    const invLoss: ProtectionLossInvestigation = {
+      holeId: invHole.id,
+      areaName: 'inventory-service',
+      faultVectorName: 'Retry idempotency',
+      challengeRevision: invHole.challenge?.revision ?? 1,
+      headline: 'Protection disappeared in a normal-build replay (assertion weakened).',
+      narrative: 'All expected tests ran but stopped catching the defect.',
+      mechanism: 'assertion_weakened',
+      revisions: [
+        {
+          id: 'inv-pass-1',
+          commitSha: 'i111111',
+          recordedAt: '2026-12-14T10:00:00.000Z',
+          normalBuildPassed: true,
+          ordinaryTotalCases: null,
+          challengeResult: 'pass',
+          path: 'normal',
+          testsSelected: ['t1', 't2', 't3', 't4'],
+          expectedTests: ['t1', 't2', 't3', 't4'],
+          originalOutcome: 'fail',
+          overcorrectionOutcome: 'fail',
+          correctedOutcome: 'pass',
+          explanation: 'Baseline passed.',
+          provenance: 'ci_confirmed',
+        },
+        {
+          id: 'inv-miss-2',
+          commitSha: 'i222222',
+          recordedAt: '2026-12-15T10:00:00.000Z',
+          normalBuildPassed: true,
+          ordinaryTotalCases: null,
+          challengeResult: 'miss',
+          path: 'normal',
+          testsSelected: ['t1', 't2', 't3', 't4'],
+          expectedTests: ['t1', 't2', 't3', 't4'],
+          originalOutcome: 'pass',
+          overcorrectionOutcome: 'fail',
+          correctedOutcome: 'pass',
+          explanation: 'Weakened assertion missed duplicate stock deduction.',
+          provenance: 'ci_confirmed',
+        },
+      ],
+      transitions: [
+        {
+          kind: 'lost',
+          fromCommit: 'i111111',
+          toCommit: 'i222222',
+          exactTransition: true,
+          unevaluatedGapCount: 0,
+          mechanism: 'assertion_weakened',
+          summary: 'Protection disappeared at i222222 while every normal test still ran and passed.',
+        },
+      ],
+      hasMultipleTransitions: false,
+      repairArtifactRef: null,
+      isDemo: false,
+    };
+    await mount(<ProtectionLossInvestigationView hole={invHole} investigation={invLoss} />);
+    const invText = text(tree.root);
+    expect(invText).toContain('Protection lost · The defect slipped past passing tests');
+    expect(invText).not.toContain('duplicate charge');
+    expect(invText).not.toContain('$60');
+    expect(invText).not.toContain('A + A');
+    expect(invText).not.toContain('4 of 4 passed');
+    expect(findButton('Create repair issue')).toBeDefined();
   });
 });

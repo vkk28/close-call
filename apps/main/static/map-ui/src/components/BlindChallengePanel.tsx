@@ -74,7 +74,13 @@ export function BlindChallengePanel() {
             this tab.
           </span>
         </div>
-        <span className="cc-lozenge cc-lozenge-info">{scenario.evidenceSourceLabel}</span>
+        <span className="cc-lozenge cc-lozenge-info">
+          {revealed
+            ? scenario.evidenceSourceLabel
+            : scenario.evidenceSourceLabel.startsWith('Recorded')
+              ? 'Recorded run · source sealed'
+              : 'Built-in model · source sealed'}
+        </span>
       </div>
 
       {/* Case picker + next case */}
@@ -102,7 +108,11 @@ export function BlindChallengePanel() {
       {/* Observable evidence ONLY (shown before reveal; compact list avoids narrow overflow) */}
       <div className="cc-banner" style={{ marginBottom: 12 }}>
         <div className="cc-row" style={{ marginBottom: 8 }}>
-          <strong>Observed signals (hidden change sealed)</strong>
+          <strong>
+            {revealed
+              ? 'Observed signals (hidden change revealed below)'
+              : 'Observed signals (hidden change sealed)'}
+          </strong>
           <span className="cc-lozenge">
             Ordinary build: {ev.normalBuildPassed ? 'Passed' : 'Failed'}
           </span>
@@ -115,14 +125,16 @@ export function BlindChallengePanel() {
           <dt>Original bug replayed</dt>
           <dd>
             <strong>
-              {ev.originalOutcome === 'fail' ? 'Bug caught (FAIL)' : 'Bug slipped through (PASS)'}
+              {ev.originalOutcome === 'fail'
+                ? 'Tests caught the bug'
+                : 'Bug slipped past the tests'}
             </strong>
           </dd>
           <dt>Broad fix replayed</dt>
           <dd>
             {ev.overcorrectionOutcome === 'fail'
-              ? 'Valid case protected (FAIL)'
-              : 'Over-broad fix slipped through (PASS)'}
+              ? 'Tests rejected the overly broad fix'
+              : 'Overly broad fix slipped past the tests'}
           </dd>
           <dt>Corrected code replayed</dt>
           <dd>{ev.correctedOutcome === 'pass' ? 'Passed' : 'Failed'}</dd>
@@ -131,8 +143,8 @@ export function BlindChallengePanel() {
               <dt>Direct file run (original bug)</dt>
               <dd>
                 {ev.directOriginalOutcome === 'fail'
-                  ? 'Bug caught directly (FAIL)'
-                  : 'Bug missed directly (PASS)'}
+                  ? 'Direct file run caught the bug'
+                  : 'Direct file run missed the bug'}
               </dd>
             </>
           ) : null}
@@ -154,14 +166,29 @@ export function BlindChallengePanel() {
           </dd>
         </dl>
 
-        {ev.selectedTests.length > 0 ? (
-          <details className="cc-disclosure" style={{ marginTop: 8 }}>
-            <summary>Exact selected test IDs ({ev.selectedTests.length})</summary>
-            <div className="cc-disclosure-body">
-              <code className="cc-mono-wrap">{ev.selectedTests.join(', ')}</code>
+        <details className="cc-disclosure" style={{ marginTop: 8 }}>
+          <summary>
+            Raw variant outcomes &amp; selected test IDs ({ev.selectedTests.length})
+          </summary>
+          <div className="cc-disclosure-body">
+            <div className="cc-muted" style={{ marginBottom: 6 }}>
+              Raw runner outcomes — original: <code>{ev.originalOutcome.toUpperCase()}</code> ·
+              broad fix: <code>{ev.overcorrectionOutcome.toUpperCase()}</code> · corrected:{' '}
+              <code>{ev.correctedOutcome.toUpperCase()}</code>
+              {ev.directOriginalOutcome ? (
+                <>
+                  {' '}
+                  · direct original: <code>{ev.directOriginalOutcome.toUpperCase()}</code>
+                </>
+              ) : null}
             </div>
-          </details>
-        ) : null}
+            {ev.selectedTests.length > 0 ? (
+              <code className="cc-mono-wrap">{ev.selectedTests.join(', ')}</code>
+            ) : (
+              <span className="cc-muted">No expected safeguard tests selected.</span>
+            )}
+          </div>
+        </details>
       </div>
 
       {/* Step 1: Prediction (frozen after diagnosis) */}

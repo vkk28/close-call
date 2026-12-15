@@ -216,6 +216,7 @@ export interface PipelineSummary {
   commitSha: string;
   branch: string;
   stateName: string;
+  resultName?: string | null;
   customPattern: string | null;
   variables: Record<string, string>;
 }
@@ -241,7 +242,7 @@ export async function fetchPipelineDetails(
         commit?: { hash?: string };
         selector?: { type?: string; pattern?: string };
       };
-      state?: { name?: string };
+      state?: { name?: string; result?: { name?: string } };
       variables?: Array<{ key?: string; value?: string }>;
     };
     if (!p?.uuid) return null;
@@ -257,6 +258,7 @@ export async function fetchPipelineDetails(
       commitSha: String(p.target?.commit?.hash ?? ''),
       branch: String(p.target?.ref_name ?? ''),
       stateName: String(p.state?.name ?? ''),
+      resultName: typeof p.state?.result?.name === 'string' ? p.state.result.name : null,
       customPattern:
         p.target?.selector?.type === 'custom' && p.target.selector.pattern
           ? String(p.target.selector.pattern)
@@ -290,7 +292,7 @@ export async function fetchRecentPipelines(
           commit?: { hash?: string };
           selector?: { type?: string; pattern?: string };
         };
-        state?: { name?: string };
+        state?: { name?: string; result?: { name?: string } };
         variables?: Array<{ key?: string; value?: string }>;
       }>;
     };
@@ -309,6 +311,7 @@ export async function fetchRecentPipelines(
           commitSha: String(p.target?.commit?.hash ?? ''),
           branch: String(p.target?.ref_name ?? ''),
           stateName: String(p.state?.name ?? ''),
+          resultName: typeof p.state?.result?.name === 'string' ? p.state.result.name : null,
           customPattern:
             p.target?.selector?.type === 'custom' && p.target.selector.pattern
               ? String(p.target.selector.pattern)
@@ -381,11 +384,11 @@ export async function fetchLatestMainPipeline(
   workspace: string,
   repoSlug: string,
   branch: string,
-): Promise<{ uuid: string; commitSha: string } | null> {
+): Promise<{ uuid: string; commitSha: string; resultName?: string | null } | null> {
   const recent = await fetchRecentPipelines(workspace, repoSlug, 10);
   const match = recent.find(
     (p) => p.branch === branch && p.stateName === 'COMPLETED' && p.customPattern === null,
   );
   if (!match) return null;
-  return { uuid: match.uuid, commitSha: match.commitSha };
+  return { uuid: match.uuid, commitSha: match.commitSha, resultName: match.resultName ?? null };
 }

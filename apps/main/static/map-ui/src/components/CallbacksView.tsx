@@ -102,6 +102,22 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
   const [editedLesson, setEditedLesson] = useState<Record<string, string>>({});
   const [editedFix, setEditedFix] = useState<Record<string, string>>({});
   const [responseNote, setResponseNote] = useState<Record<string, string>>({});
+  const [adaptDraftSaved, setAdaptDraftSaved] = useState<Record<string, string>>({});
+  const [pairDraftEdits, setPairDraftEdits] = useState<
+    Record<
+      string,
+      {
+        rationale: string;
+        ex0Label: string;
+        ex0Seq: string;
+        ex0Exp: string;
+        ex1Label: string;
+        ex1Seq: string;
+        ex1Exp: string;
+        shareAdaptNote: boolean;
+      }
+    >
+  >({});
 
   // Clear unsent edits when switching project identity or access mode (sample vs live).
   useEffect(() => {
@@ -113,6 +129,8 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
     setEditedLesson({});
     setEditedFix({});
     setResponseNote({});
+    setAdaptDraftSaved({});
+    setPairDraftEdits({});
   }, [projectId, readOnlySample]);
 
   const setRowError = (rowKey: string, msg: string | null) =>
@@ -175,6 +193,26 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
       'Exposure check requested.',
     );
 
+  const parseTokens = (raw: string): string[] =>
+    raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const handleRetryProposePair = (recipientId: string) =>
+    submitForRow(
+      recipientId,
+      async () => {
+        await invokeResolver('proposeContrastPair', { recipientId });
+        setAdaptDraftSaved((prev) => {
+          const next = { ...prev };
+          delete next[recipientId];
+          return next;
+        });
+      },
+      'Prepared draft contrast pair for your team review. Nothing has been shared with the source team yet.',
+    );
+
   const handleRespond = (
     recipientId: string,
     response: CallbackResponse | '',
@@ -183,7 +221,7 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
   ) => {
     if (readOnlySample) return;
     if (!response) {
-      setRowError(recipientId, 'Choose Adopt, Adapt, or Ask before sharing a response.');
+      setRowError(recipientId, 'Choose Adopt, Adapt, or Ask before continuing.');
       return;
     }
     if (response === 'adopt' && hasPolicyConflict && !conflictAcknowledged[recipientId]) {
@@ -195,9 +233,68 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
     }
     const responseText = note.trim();
     if (!responseText) {
-      setRowError(recipientId, 'Enter a de-identified summary before confirming and sharing back.');
+      setRowError(
+        recipientId,
+        response === 'adapt'
+          ? 'Enter a de-identified exception summary before preparing a draft contrast pair.'
+          : 'Enter a de-identified summary before confirming and sharing back.',
+      );
       return;
     }
+
+    if (response === 'adapt') {
+      if (submitting.current) return;
+      return (async () => {
+        submitting.current = true;
+        setBusy(true);
+        setRowStatus(recipientId, null);
+        setRowError(recipientId, null);
+        let savedPrivately = adaptDraftSaved[recipientId] === responseText;
+        try {
+          if (!savedPrivately) {
+            await invokeResolver('respondToCallback', {
+              recipientId,
+              response: 'adapt',
+              responseText,
+              shareBack: false,
+            });
+            savedPrivately = true;
+            setAdaptDraftSaved((prev) => ({ ...prev, [recipientId]: responseText }));
+          }
+          await invokeResolver('proposeContrastPair', { recipientId });
+          setAdaptDraftSaved((prev) => {
+            const next = { ...prev };
+            delete next[recipientId];
+            return next;
+          });
+          setResponseChoice((prev) => ({ ...prev, [recipientId]: '' }));
+          setConflictAcknowledged((prev) => ({ ...prev, [recipientId]: false }));
+          setRowStatus(
+            recipientId,
+            'Saved Adapt draft privately for your team and prepared a draft contrast pair. Review and approve below before anything is shared with the source team.',
+          );
+          await refresh();
+        } catch {
+          setRowStatus(recipientId, null);
+          if (savedPrivately) {
+            setRowError(
+              recipientId,
+              'Adapt draft saved privately for your team, but preparing the contrast pair failed. Retry preparing the contrast pair below — nothing has been shared with the source team.',
+            );
+            await refresh();
+          } else {
+            setRowError(
+              recipientId,
+              'Could not save your Adapt draft. Check project access and remove names, mentions, links or credentials before retrying.',
+            );
+          }
+        } finally {
+          submitting.current = false;
+          setBusy(false);
+        }
+      })();
+    }
+
     return submitForRow(
       recipientId,
       async () => {
@@ -207,22 +304,10 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
           responseText,
           shareBack: true,
         });
-        if (response === 'adapt') {
-          try {
-            await invokeResolver('proposeContrastPair', { recipientId });
-          } catch {
-            setRowError(
-              recipientId,
-              'Response saved, but the draft contrast pair could not be prepared. Refresh before retrying.',
-            );
-          }
-        }
         setResponseChoice((prev) => ({ ...prev, [recipientId]: '' }));
         setConflictAcknowledged((prev) => ({ ...prev, [recipientId]: false }));
       },
-      response === 'adapt'
-        ? 'Adapt response saved and draft contrast pair prepared for your review.'
-        : `Approved and shared your ${response} reply with the source team.`,
+      `Approved and shared your ${response} reply with the source team.`,
     );
   };
 
@@ -694,11 +779,25 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                       />
 
                       <div className="cc-banner" style={{ margin: '4px 0' }}>
-                        <strong>De-identified preview &amp; audience:</strong>{' '}
-                        <span>
-                          Visible to <strong>{cb.sourceProjectId}</strong> only. Your private
-                          Confluence pages and citations stay in {projectId}.
-                        </span>
+                        {response === 'adapt' ? (
+                          <>
+                            <strong>Saved privately in {projectId} first:</strong>{' '}
+                            <span>
+                              Nothing is sent to <strong>{cb.sourceProjectId}</strong> yet. You will
+                              review the exact outgoing examples, rationale, and optional Adapt note
+                              before approving. Your private Confluence pages and citations stay in{' '}
+                              {projectId}.
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <strong>De-identified preview &amp; audience:</strong>{' '}
+                            <span>
+                              Visible to <strong>{cb.sourceProjectId}</strong> only. Your private
+                              Confluence pages and citations stay in {projectId}.
+                            </span>
+                          </>
+                        )}
                         {note.trim() ? (
                           <div className="cc-muted" style={{ marginTop: 4 }}>
                             Preview ({response || 'no decision yet'}): &ldquo;{note.trim()}&rdquo;
@@ -711,6 +810,7 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                           type="button"
                           className="cc-btn cc-btn-primary"
                           disabled={
+                            busy ||
                             !response ||
                             !note.trim() ||
                             (response === 'adopt' &&
@@ -725,6 +825,18 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                             ? 'Save Adapt & prepare contrast pair'
                             : 'Confirm & share back'}
                         </button>
+                        {!cb.contrastPair &&
+                        (Boolean(adaptDraftSaved[recId]) ||
+                          (cb.response === 'adapt' && !cb.sharedBackAt)) ? (
+                          <button
+                            type="button"
+                            className="cc-btn"
+                            disabled={busy}
+                            onClick={() => handleRetryProposePair(recId)}
+                          >
+                            Retry preparing contrast pair
+                          </button>
+                        ) : null}
                       </div>
                     </div>
                   )}
@@ -745,37 +857,193 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                         >
                           {pairStatusLabel(cb.contrastPair.status)}
                         </span>
+                        {cb.contrastPair.isTemplate ? (
+                          <span className="cc-lozenge cc-lozenge-warning">Editable template</span>
+                        ) : null}
                       </div>
-                      <PairExamples pair={cb.contrastPair} />
-                      {!readOnlySample && cb.contrastPair.status === 'proposed' ? (
-                        <>
-                          <p className="cc-muted" style={{ margin: '4px 0 8px' }}>
-                            Audience: <strong>{cb.sourceProjectId}</strong> will see only these
-                            de-identified examples and rationale (no private Confluence citations).
-                          </p>
-                          <button
-                            type="button"
-                            className="cc-btn cc-btn-primary"
-                            onClick={() =>
-                              submitForRow(
-                                recId,
-                                () =>
-                                  invokeResolver('approveContrastPair', {
-                                    pairId: cb.contrastPair!.id,
-                                    rationaleShared: cb.contrastPair!.rationaleShared ?? '',
-                                  }),
-                                'Approved and shared the de-identified pair for source review.',
-                              )
-                            }
-                          >
-                            Approve de-identified pair
-                          </button>
-                        </>
-                      ) : cb.contrastPair.status === 'receiver_approved' ? (
-                        <p style={{ margin: 0 }}>
-                          Waiting for {cb.sourceProjectId} to review this pair in Team requests.
-                        </p>
-                      ) : null}
+                      {!readOnlySample && cb.contrastPair.status === 'proposed'
+                        ? (() => {
+                            const pair = cb.contrastPair!;
+                            const ex0 = pair.examples[0]!;
+                            const ex1 = pair.examples[1]!;
+                            const draft = pairDraftEdits[pair.id] ?? {
+                              rationale: pair.rationaleShared ?? '',
+                              ex0Label: ex0.label,
+                              ex0Seq: ex0.sequence.join(', '),
+                              ex0Exp: ex0.expected.join(', '),
+                              ex1Label: ex1.label,
+                              ex1Seq: ex1.sequence.join(', '),
+                              ex1Exp: ex1.expected.join(', '),
+                              shareAdaptNote: false,
+                            };
+                            const updateDraft = (patch: Partial<typeof draft>) =>
+                              setPairDraftEdits((prev) => ({
+                                ...prev,
+                                [pair.id]: { ...draft, ...patch },
+                              }));
+                            const outgoingExamples: ContrastPair['examples'] = [
+                              {
+                                label: draft.ex0Label.trim() || ex0.label,
+                                sequence: parseTokens(draft.ex0Seq),
+                                expected: parseTokens(draft.ex0Exp),
+                              },
+                              {
+                                label: draft.ex1Label.trim() || ex1.label,
+                                sequence: parseTokens(draft.ex1Seq),
+                                expected: parseTokens(draft.ex1Exp),
+                              },
+                            ];
+                            const adaptNoteText =
+                              cb.response === 'adapt' ? (cb.responseText ?? adaptDraftSaved[recId] ?? '') : '';
+                            return (
+                              <>
+                                {pair.isTemplate ? (
+                                  <p className="cc-muted" style={{ margin: '0 0 8px' }}>
+                                    Model generation was unavailable, so Close Call loaded a neutral
+                                    editable template instead of guessing another team&apos;s cases.
+                                    Edit the bad case, valid exception, and rationale below before
+                                    approving.
+                                  </p>
+                                ) : null}
+                                <div className="cc-draft-fields" style={{ marginBottom: 8 }}>
+                                  <label htmlFor={`cp-ex0-label-${pair.id}`}>
+                                    Bad case to block (label)
+                                  </label>
+                                  <input
+                                    id={`cp-ex0-label-${pair.id}`}
+                                    type="text"
+                                    className="cc-input"
+                                    value={draft.ex0Label}
+                                    onChange={(e) => updateDraft({ ex0Label: e.target.value })}
+                                  />
+                                  <div className="cc-row">
+                                    <input
+                                      type="text"
+                                      className="cc-input"
+                                      aria-label="Bad case sequence tokens"
+                                      value={draft.ex0Seq}
+                                      onChange={(e) => updateDraft({ ex0Seq: e.target.value })}
+                                    />
+                                    <span>→</span>
+                                    <input
+                                      type="text"
+                                      className="cc-input"
+                                      aria-label="Bad case expected tokens"
+                                      value={draft.ex0Exp}
+                                      onChange={(e) => updateDraft({ ex0Exp: e.target.value })}
+                                    />
+                                  </div>
+                                  <label htmlFor={`cp-ex1-label-${pair.id}`}>
+                                    Valid exception to preserve (label)
+                                  </label>
+                                  <input
+                                    id={`cp-ex1-label-${pair.id}`}
+                                    type="text"
+                                    className="cc-input"
+                                    value={draft.ex1Label}
+                                    onChange={(e) => updateDraft({ ex1Label: e.target.value })}
+                                  />
+                                  <div className="cc-row">
+                                    <input
+                                      type="text"
+                                      className="cc-input"
+                                      aria-label="Valid case sequence tokens"
+                                      value={draft.ex1Seq}
+                                      onChange={(e) => updateDraft({ ex1Seq: e.target.value })}
+                                    />
+                                    <span>→</span>
+                                    <input
+                                      type="text"
+                                      className="cc-input"
+                                      aria-label="Valid case expected tokens"
+                                      value={draft.ex1Exp}
+                                      onChange={(e) => updateDraft({ ex1Exp: e.target.value })}
+                                    />
+                                  </div>
+                                  <label htmlFor={`cp-rationale-${pair.id}`}>
+                                    De-identified rationale to share with {cb.sourceProjectId}
+                                  </label>
+                                  <input
+                                    id={`cp-rationale-${pair.id}`}
+                                    type="text"
+                                    className="cc-input"
+                                    maxLength={1000}
+                                    value={draft.rationale}
+                                    onChange={(e) => updateDraft({ rationale: e.target.value })}
+                                  />
+                                  {adaptNoteText && !cb.sharedBackAt ? (
+                                    <label className="cc-checkbox-row">
+                                      <input
+                                        type="checkbox"
+                                        checked={draft.shareAdaptNote}
+                                        onChange={(e) =>
+                                          updateDraft({ shareAdaptNote: e.target.checked })
+                                        }
+                                      />
+                                      <span>
+                                        Also share our Adapt summary note with {cb.sourceProjectId}:{' '}
+                                        &ldquo;{adaptNoteText}&rdquo;
+                                      </span>
+                                    </label>
+                                  ) : null}
+                                </div>
+                                <div className="cc-panel" style={{ marginBottom: 8 }}>
+                                  <strong>Exact outgoing preview for {cb.sourceProjectId}:</strong>
+                                  <PairExamples
+                                    pair={{
+                                      ...pair,
+                                      examples: outgoingExamples,
+                                      rationaleShared: draft.rationale.trim(),
+                                    }}
+                                  />
+                                  <p className="cc-muted" style={{ margin: 0 }}>
+                                    Approval shares:{' '}
+                                    <strong>
+                                      {draft.shareAdaptNote && adaptNoteText
+                                        ? 'these de-identified examples, rationale, and your Adapt summary note'
+                                        : 'these de-identified examples and rationale only (your Adapt note stays private in ' +
+                                          projectId +
+                                          ')'}
+                                    </strong>
+                                    . Private Confluence pages and citations are never shared.
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="cc-btn cc-btn-primary"
+                                  disabled={busy || !draft.rationale.trim()}
+                                  onClick={() =>
+                                    submitForRow(
+                                      recId,
+                                      () =>
+                                        invokeResolver('approveContrastPair', {
+                                          pairId: pair.id,
+                                          rationaleShared: draft.rationale.trim(),
+                                          examples: outgoingExamples,
+                                          shareAdaptNote: draft.shareAdaptNote,
+                                        }),
+                                      draft.shareAdaptNote && adaptNoteText
+                                        ? `Approved and shared the de-identified contrast pair and Adapt summary note with ${cb.sourceProjectId}.`
+                                        : `Approved and shared the de-identified contrast pair with ${cb.sourceProjectId} (Adapt summary note kept private in ${projectId}).`,
+                                    )
+                                  }
+                                >
+                                  Approve de-identified pair
+                                </button>
+                              </>
+                            );
+                          })()
+                        : (
+                          <>
+                            <PairExamples pair={cb.contrastPair} />
+                            {cb.contrastPair.status === 'receiver_approved' ? (
+                              <p style={{ margin: 0 }}>
+                                Waiting for {cb.sourceProjectId} to review this pair in Team
+                                requests.
+                              </p>
+                            ) : null}
+                          </>
+                        )}
                     </div>
                   ) : null}
                 </div>

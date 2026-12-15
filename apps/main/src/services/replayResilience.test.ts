@@ -503,8 +503,17 @@ describe('Package 2 — Signed replay loss, restoration, and delivery resilience
       ],
     });
     expect(latePass.body).toMatchObject({ accepted: true, result: 'pass', staleOrder: true });
-    // Crucial assertion: protection_lost MUST remain active!
+    // Crucial assertion: protection_lost MUST remain active AND investigation MUST order by
+    // creation time + ID (so the late-finishing older pass does NOT fabricate a restoration)!
     expect((await evidence.getHoleDetail('01HOLE_LIVE_01'))?.claimCard?.currentState).toBe('lost');
+    const invOutOfOrder = await evidence.investigateProtectionLoss('01HOLE_LIVE_01');
+    expect(invOutOfOrder?.transitions.some((t) => t.kind === 'restored')).toBe(false);
+    expect(invOutOfOrder?.transitions.some((t) => t.kind === 'lost')).toBe(true);
+    const evaluatedNormal = invOutOfOrder?.revisions.filter(
+      (r) => r.path === 'normal' && (r.challengeResult === 'pass' || r.challengeResult === 'miss'),
+    );
+    expect(evaluatedNormal?.map((r) => r.commitSha)).toEqual(['sha_old', 'sha_new']);
+    expect(evaluatedNormal?.at(-1)?.challengeResult).toBe('miss');
 
     // 4. Expired older queued replay recovered by sweep also MUST NOT overwrite newer protection_lost!
     const swept = await strategy.recoverAbandonedJobs({
@@ -545,7 +554,8 @@ describe('Package 2 — Signed replay loss, restoration, and delivery resilience
     expect(repPartial.body).toMatchObject({ accepted: true, result: 'inconclusive' });
     expect((await evidence.getHoleDetail('01HOLE_LIVE_01'))?.claimCard?.currentState).toBe('lost');
 
-    // 6. Stale challenge revision: bump challenge to revision 2, then rev-1 queued replay is rejected
+    // 6. Stale challenge revision: bump challenge to revision 2, then rev-1 queued replay is rejected,
+    // AND revision 2 starts cleanly unverified with rev-1 rows separated into priorRevisionRevisions!
     const relStale = await post('lookup.relevance', {
       repo: 'ws/close-call-demo',
       commit: 'sha_stale_rev',
@@ -571,6 +581,13 @@ describe('Package 2 — Signed replay loss, restoration, and delivery resilience
     expect(repStale.body['accepted']).toBe(false);
     expect(String(repStale.body['error'])).toContain('does not match an active queued run');
 
+    const invRev2 = await evidence.investigateProtectionLoss('01HOLE_LIVE_01');
+    expect(invRev2?.challengeRevision).toBe(2);
+    expect(invRev2?.revisions).toHaveLength(0);
+    expect(invRev2?.transitions).toHaveLength(0);
+    expect((invRev2?.priorRevisionRevisions?.length ?? 0)).toBeGreaterThan(0);
+    expect(invRev2?.priorRevisionRevisions?.every((r) => r.challengeRevision === 1)).toBe(true);
+
     // 7. Reused HMAC nonce is rejected at bridge authentication layer
     const replayedNonce = await post(
       'lookup.pending_replays',
@@ -578,5 +595,45 @@ describe('Package 2 — Signed replay loss, restoration, and delivery resilience
       'nonce-resilience-1',
     );
     expect(replayedNonce.statusCode).toBe(401);
+  });
+
+  it('refuses createRepairWorkItem for queued or direct-only runs while allowing already-linked repairs', async () => {
+    handle = await createTestDb();
+    await seedDedicatedChallenge(handle);
+    const { db } = handle;
+    const evidence = createEvidenceService(db);
+
+    // Insert only a queued normal replay and a direct-only pass (no normal loss!)
+    await db.execute(
+      `INSERT INTO replays
+       (id, challenge_id, challenge_revision, path, repo_ref, commit_sha, pipeline_uuid,
+        per_version, provenance, result, reason, created_at, finished_at)
+       VALUES
+       ('01RP_QUEUED_ONLY', '01CH_LIVE_0001', 1, 'normal', 'ws/close-call-demo', 'sha_q1', NULL, NULL, 'ci_confirmed', 'queued', NULL, '2026-12-14 09:00:00.000', NULL),
+       ('01RP_DIRECT_ONLY', '01CH_LIVE_0001', 1, 'direct', 'ws/close-call-demo', 'sha_d1', '{p-d1}', '{"original":{"outcome":"fail"},"overcorrection":{"outcome":"fail"},"corrected":{"outcome":"pass"}}', 'ci_confirmed', 'pass', 'direct pass', '2026-12-14 09:05:00.000', '2026-12-14 09:06:00.000')`,
+    );
+
+    const inv = await evidence.investigateProtectionLoss('01HOLE_LIVE_01');
+    expect(inv?.headline).not.toContain('No protection loss observed');
+    expect(inv?.revisions.find((r) => r.id === '01RP_QUEUED_ONLY')?.challengeResult).toBe('unevaluated');
+    expect(inv?.revisions.find((r) => r.id === '01RP_DIRECT_ONLY')?.path).toBe('direct');
+
+    let createCalls = 0;
+    const api = makeProductApi({
+      createWorkItemAsUser: async () => {
+        createCalls += 1;
+        return { id: '9001', key: 'PAYLIVE-901' };
+      },
+    });
+    await expect(
+      evidence.createRepairWorkItem('acc_owner', '01HOLE_LIVE_01', api),
+    ).rejects.toThrow(/active normal-build protection loss/i);
+    expect(createCalls).toBe(0);
+
+    // A previously linked repair work item remains accessible even after status is no longer lost
+    await db.execute("UPDATE holes SET artifact_ref = 'PAYLIVE-500' WHERE id = '01HOLE_LIVE_01'");
+    const linked = await evidence.createRepairWorkItem('acc_owner', '01HOLE_LIVE_01', api);
+    expect(linked).toEqual({ holeId: '01HOLE_LIVE_01', issueKey: 'PAYLIVE-500', created: false });
+    expect(createCalls).toBe(0);
   });
 });

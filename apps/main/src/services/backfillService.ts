@@ -148,8 +148,12 @@ export function createBackfillService(deps: BackfillServiceDeps) {
       if (!projectKey || !projectPattern.test(projectKey) || !Number.isInteger(cursor.windowDays))
         throw new Error(failure);
       const settings = await getScopedSettings(db, 'site');
+      // Only stop on daily cap exhaustion/pause when external LLM is actually enabled.
+      // When external AI is disabled (public rules-only default), backfill still scans
+      // and processes deterministic Stage 1 rules without contacting an external provider.
+      const modelEnabled = llm.isEnabled ? llm.isEnabled() : false;
       const exhausted = async () =>
-        (await getTodayLlmUsage(db)).small.calls >= settings.llmDailyCallsSmall;
+        modelEnabled && (await getTodayLlmUsage(db)).small.calls >= settings.llmDailyCallsSmall;
       if (await exhausted()) return await finish('budget_stopped');
       const jql = `project = "${projectKey}" AND updated >= -${cursor.windowDays}d ORDER BY key ASC`;
       const page = await productApi.searchJiraBackfillPageAsApp(jql, cursor.nextPageToken);
@@ -300,6 +304,7 @@ export function createBackfillService(deps: BackfillServiceDeps) {
   async function getLlmUsageSummary() {
     const settings = await getScopedSettings(db, 'site');
     const today = await getTodayLlmUsage(db);
+    const modelEnabled = llm.isEnabled ? llm.isEnabled() : false;
     return {
       today,
       caps: {
@@ -307,8 +312,9 @@ export function createBackfillService(deps: BackfillServiceDeps) {
         large: settings.llmDailyCallsLarge,
       },
       budgetExhausted:
-        today.small.calls >= settings.llmDailyCallsSmall ||
-        today.large.calls >= settings.llmDailyCallsLarge,
+        modelEnabled &&
+        (today.small.calls >= settings.llmDailyCallsSmall ||
+          today.large.calls >= settings.llmDailyCallsLarge),
     };
   }
 

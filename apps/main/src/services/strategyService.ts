@@ -24,7 +24,12 @@ import { createTeamworkGraphClient, GRAPH_FALLBACK_NOTICE, type GraphTransport }
 import type { PermissionGate } from '../platform/permissions';
 import type { ProductApiClient } from '../platform/jiraClient';
 import { getAreasForProject, getScopedSettings } from '../platform/settingsStore';
-import { getTodayLlmUsage, isLlmConfigured } from '../platform/llm';
+import {
+  getGeminiApiKey,
+  getTodayLlmUsage,
+  isExternalLlmOptedIn,
+  isLlmConfigured,
+} from '../platform/llm';
 import { createViewerAccess } from './viewerAccess';
 import { createEvidenceService } from './evidenceService';
 import type { SecretStore } from './bridgeService';
@@ -759,8 +764,12 @@ export function createStrategyService(deps: StrategyServiceDeps) {
     const graphAllHealthy = graphHealth.length > 0 && !graphAnyUnhealthy;
     const bitbucketConfigured = Boolean(bridgeSecret && bridgeUrl);
     const bitbucketVerified = bitbucketConfigured && (verifiedReplayCount > 0 || testReportCount > 0);
+    const llmOptedIn = isExternalLlmOptedIn();
+    const llmKeyPresent = getGeminiApiKey().length > 0;
     const llmKeyConfigured = isLlmConfigured();
-    const llmAvailable = llmKeyConfigured && usage.small.calls < settings.llmDailyCallsSmall;
+    const llmSmallCapZero = settings.llmDailyCallsSmall === 0;
+    const llmAvailable =
+      llmKeyConfigured && !llmSmallCapZero && usage.small.calls < settings.llmDailyCallsSmall;
 
     const capabilities: ReadinessCapability[] = [
       {
@@ -770,18 +779,28 @@ export function createStrategyService(deps: StrategyServiceDeps) {
         owner: 'Project lead / Jira admin',
         explanation: llmAvailable
           ? hasRealRecords
-            ? 'Verified with non-demo project records. Comments, pre-release bugs, and manual reports run with Stage 1 + Gemini API screening.'
-            : 'Configured for Jira comments, pre-release bugs, and manual reports (Stage 1 + Gemini API screening). No non-demo records confirmed yet.'
-          : !llmKeyConfigured
-            ? 'Configured in deterministic rules-only mode (GEMINI_API_KEY not set). Manual reporting and Stage 1 rules still work.'
-            : 'Configured in rules-only mode (daily small-tier LLM cap reached). Manual reporting still works.',
+            ? 'Verified with non-demo project records. Manual reporting, Stage 1 rules, and optional explicitly enabled Gemini API screening are active.'
+            : 'Configured for manual reports, Stage 1 rules, and optional explicitly enabled Gemini API screening. No non-demo records confirmed yet.'
+          : !llmOptedIn
+            ? hasRealRecords
+              ? 'Verified with non-demo project records in deterministic rules-only mode inside Atlassian (external Gemini API is off; zero project text leaves Atlassian). Manual reporting and Stage 1 rules work without an AI key.'
+              : 'Running in deterministic rules-only mode inside Atlassian (external Gemini API is off; zero project text leaves Atlassian). Manual Close Call reports, Stage 1 rules, backfill, and CI verification work without an AI key.'
+            : !llmKeyPresent
+              ? 'External Gemini opt-in is set, but GEMINI_API_KEY is not configured; running in deterministic rules-only mode. Manual reporting and Stage 1 rules still work.'
+              : llmSmallCapZero
+                ? 'Optional Gemini screening is paused (small-tier daily cap is 0); running in rules-only mode. Manual reporting and Stage 1 rules still work.'
+                : 'Daily small-tier Gemini request cap reached; running in rules-only mode until reset. Manual reporting and Stage 1 rules still work.',
         recoveryAction: llmAvailable
           ? hasRealRecords
             ? null
-            : 'Confirm a close call on a work item or run a 90-day backfill.'
-          : !llmKeyConfigured
-            ? 'Set encrypted GEMINI_API_KEY via Forge variables to enable Gemini API screening.'
-            : 'Increase daily LLM budget in Settings & bridge or wait for the daily reset.',
+            : 'Confirm a close call on a work item, submit a manual report, or run a 90-day backfill.'
+          : !llmOptedIn
+            ? hasRealRecords
+              ? null
+              : 'Confirm a close call on a work item, submit a manual report, or run a rules-only 90-day backfill.'
+            : !llmKeyPresent
+              ? 'Set encrypted GEMINI_API_KEY via Forge variables (only in an eligible non-public environment) or leave external AI disabled for rules-only mode.'
+              : 'Adjust daily request caps in Settings & bridge or wait for the daily reset.',
       },
       {
         key: 'defense_map',
@@ -941,10 +960,11 @@ export function createStrategyService(deps: StrategyServiceDeps) {
     const staleReplays = await db.queryRows<{
       id: string;
       challenge_id: string;
+      challenge_revision: number;
       repo_ref: string;
       created_at: string;
     }>(
-      `SELECT id, challenge_id, repo_ref, created_at FROM replays
+      `SELECT id, challenge_id, challenge_revision, repo_ref, created_at FROM replays
        WHERE result = 'queued' AND created_at < ?`,
       [replayCutoff],
     );
@@ -962,11 +982,18 @@ export function createStrategyService(deps: StrategyServiceDeps) {
         recoveredReplays += 1;
         const newerCompleted = await db.queryOne<{ id: string }>(
           `SELECT id FROM replays
-           WHERE challenge_id = ? AND repo_ref = ? AND path = 'normal'
+           WHERE challenge_id = ? AND challenge_revision = ? AND repo_ref = ? AND path = 'normal'
              AND result IN ('pass', 'miss', 'inconclusive')
              AND (created_at > ? OR (created_at = ? AND id > ?))
            LIMIT 1`,
-          [rp.challenge_id, rp.repo_ref, rp.created_at, rp.created_at, rp.id],
+          [
+            rp.challenge_id,
+            Number(rp.challenge_revision),
+            rp.repo_ref,
+            rp.created_at,
+            rp.created_at,
+            rp.id,
+          ],
         );
         if (newerCompleted) continue;
         const ch = await db.queryOne<{ hole_id: string }>(

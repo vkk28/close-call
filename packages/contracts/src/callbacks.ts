@@ -87,6 +87,7 @@ export const ContrastPairSchema = z.object({
   targetIssueId: z.string(),
   receiverApprovedBy: z.string().nullable(),
   sourceAcceptedBy: z.string().nullable(),
+  isTemplate: z.boolean().optional(),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
 });
@@ -166,3 +167,11 @@ export const ApproveCallbackInputSchema = z.object({
   proposedFix: z.string().max(600).nullable().optional(),
 });
 export type ApproveCallbackInput = z.infer<typeof ApproveCallbackInputSchema>;
+
+export const ApproveContrastPairInputSchema = z.object({
+  pairId: UlidSchema,
+  rationaleShared: z.string().min(1).max(1000),
+  examples: z.array(ChallengeExampleSchema).length(2).optional(),
+  shareAdaptNote: z.boolean().default(false),
+});
+export type ApproveContrastPairInput = z.infer<typeof ApproveContrastPairInputSchema>;

@@ -3,6 +3,7 @@ import Resolver from '@forge/resolver';
 import { signRealtimeToken } from '@forge/realtime';
 import {
   ApproveCallbackInputSchema,
+  ApproveContrastPairInputSchema,
   ConfirmCloseCallInputSchema,
   CounterexampleSearchInputSchema,
   DismissSuggestionInputSchema,
@@ -265,10 +266,10 @@ function createResolverMap(): Record<string, ResolverFn> {
     },
     approveContrastPair: async (viewer, payload) => {
       const { callbackService } = buildServices();
-      return callbackService.approveContrastPair(viewer, {
-        pairId: String(payload['pairId'] ?? ''),
-        rationaleShared: String(payload['rationaleShared'] ?? ''),
-      });
+      return callbackService.approveContrastPair(
+        viewer,
+        ApproveContrastPairInputSchema.parse(payload),
+      );
     },
     acceptContrastPair: async (viewer, payload) => {
       const { callbackService } = buildServices();

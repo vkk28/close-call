@@ -14,6 +14,7 @@ import type {
 } from '@close-call/contracts';
 import {
   buildProtectionClaimCard,
+  decodeStoredReplay,
   deriveHoleLabels,
   investigateProtectionLoss as runProtectionLossAnalysis,
   transitionSafeguardStatus,
@@ -401,42 +402,80 @@ export function createEvidenceService(db: DbClient) {
       }));
     }
 
-    let latestReplayForCard: Parameters<typeof buildProtectionClaimCard>[0]['latestReplay'] = null;
+    type LatestReplayCardInput = NonNullable<
+      Parameters<typeof buildProtectionClaimCard>[0]['latestReplay']
+    >;
+    let latestReplayForCard: LatestReplayCardInput | null = null;
     if (challenge) {
-      const latestReplayRow = await db.queryOne<Record<string, unknown>>(
-        `SELECT path, provenance, result, per_version, created_at, finished_at
-         FROM replays
-         WHERE challenge_id = ? AND path = 'normal'
-         ORDER BY created_at DESC LIMIT 1`,
-        [challenge.id],
+      const expectedTests = Array.from(
+        new Set([
+          ...safeguards.filter((s) => s.kind === 'test').map((s) => s.identifier),
+          ...(challenge.versions.flatMap((v) => v.intendedTests) ?? []),
+        ]),
       );
-      if (latestReplayRow) {
-        const pv = parseJsonCol<Record<string, unknown>>(latestReplayRow['per_version'], {});
-        const pvObj = (pv['perVersion'] as Record<string, { outcome?: string }> | undefined) ?? null;
-        const stepsArr = Array.isArray(pv) ? (pv as Array<{ versionKey?: string; failedTests?: string[] }>) : null;
-        const pickOutcome = (key: 'original' | 'overcorrection' | 'corrected'): 'pass' | 'fail' | 'unchecked' => {
-          if (pvObj?.[key]?.outcome === 'pass' || pvObj?.[key]?.outcome === 'fail') {
-            return pvObj[key]!.outcome as 'pass' | 'fail';
+      const revReplayRows = await db.queryRows<Record<string, unknown>>(
+        `SELECT id, path, provenance, result, reason, per_version, created_at, finished_at
+         FROM replays
+         WHERE challenge_id = ? AND challenge_revision = ?
+         ORDER BY created_at DESC, id DESC`,
+        [challenge.id, challenge.revision],
+      );
+
+      let fallbackQueuedNormal: LatestReplayCardInput | null = null;
+      let fallbackNonNormal: LatestReplayCardInput | null = null;
+
+      for (const row of revReplayRows) {
+        const rowPath = String(row['path']) as 'normal' | 'direct' | 'local';
+        const rowResult = String(row['result']);
+        const pv = parseJsonCol<unknown>(row['per_version'], null);
+        const decoded = decodeStoredReplay({
+          perVersion: pv,
+          rowPath,
+          rowResult,
+          rowReason: row['reason'] ? String(row['reason']) : null,
+          versionSpecs: challenge.versions,
+          expectedSafeguardTests: expectedTests,
+        });
+        const recordedAt = toIsoUtc(row['finished_at'] ?? row['created_at']);
+        const provenance = String(row['provenance']);
+
+        if (decoded.normal) {
+          const cardEntry: LatestReplayCardInput = {
+            path: 'normal',
+            provenance,
+            result:
+              decoded.normal.challengeResult === 'unevaluated'
+                ? 'queued'
+                : decoded.normal.challengeResult,
+            originalOutcome: decoded.normal.originalOutcome,
+            overcorrectionOutcome: decoded.normal.overcorrectionOutcome,
+            correctedOutcome: decoded.normal.correctedOutcome,
+            recordedAt,
+          };
+          if (decoded.normal.challengeResult !== 'unevaluated') {
+            latestReplayForCard = cardEntry;
+            break;
           }
-          if (stepsArr) {
-            const st = stepsArr.find((s) => s.versionKey === key);
-            if (st) return (st.failedTests?.length ?? 0) > 0 ? 'fail' : 'pass';
+          if (!fallbackQueuedNormal) {
+            fallbackQueuedNormal = cardEntry;
           }
-          const directMap = pv[key] as { outcome?: string } | undefined;
-          if (directMap?.outcome === 'pass' || directMap?.outcome === 'fail') {
-            return directMap.outcome as 'pass' | 'fail';
-          }
-          return 'unchecked';
-        };
-        latestReplayForCard = {
-          path: String(latestReplayRow['path']) as 'normal' | 'direct' | 'local',
-          provenance: String(latestReplayRow['provenance']),
-          result: String(latestReplayRow['result']) as 'queued' | 'pass' | 'miss' | 'inconclusive',
-          originalOutcome: pickOutcome('original'),
-          overcorrectionOutcome: pickOutcome('overcorrection'),
-          correctedOutcome: pickOutcome('corrected'),
-          recordedAt: toIsoUtc(latestReplayRow['finished_at'] ?? latestReplayRow['created_at']),
-        };
+        } else if (!fallbackNonNormal && (decoded.local || decoded.direct)) {
+          const nonNormal = decoded.local ?? decoded.direct!;
+          fallbackNonNormal = {
+            path: nonNormal.path,
+            provenance,
+            result:
+              nonNormal.challengeResult === 'unevaluated' ? 'queued' : nonNormal.challengeResult,
+            originalOutcome: nonNormal.originalOutcome,
+            overcorrectionOutcome: nonNormal.overcorrectionOutcome,
+            correctedOutcome: nonNormal.correctedOutcome,
+            recordedAt,
+          };
+        }
+      }
+
+      if (!latestReplayForCard) {
+        latestReplayForCard = fallbackQueuedNormal ?? fallbackNonNormal;
       }
     }
 
@@ -506,114 +545,256 @@ export function createEvidenceService(db: DbClient) {
 
     const replayRows = hole.challenge
       ? await db.queryRows<Record<string, unknown>>(
-          `SELECT id, path, commit_sha, per_version, provenance, result, reason, created_at, finished_at
+          `SELECT id, challenge_revision, path, repo_ref, commit_sha, pipeline_uuid,
+                  per_version, provenance, result, reason, created_at, finished_at
            FROM replays
            WHERE challenge_id = ?
-           ORDER BY created_at ASC`,
+           ORDER BY created_at ASC, id ASC`,
           [hole.challenge.id],
         )
       : [];
 
-    // Independent ordinary-build verification comes strictly from matching test_report_checks
-    // for the repository + commit SHA — never inferred solely from a passing corrected replay variant.
+    // Independent ordinary-build verification binds strictly to exact (repoRef, commitSha, ordinary pipeline):
+    // - Explicit ordinary_build signals from report.test_report (using buildState / unwatched failures / complete report)
+    // - Complete verified test_report_checks or matching non-replay signal.build_status
+    // - Partial watched-only reports without explicit ordinary build status stay null (Ordinary build unknown)
     const candidateRepos = Array.from(
       new Set(
         [
           hole.challenge?.scope.repoRef ?? '',
           ...hole.safeguards.map((s) => s.repoRef ?? ''),
+          ...replayRows.map((r) => (r['repo_ref'] ? String(r['repo_ref']) : '')),
         ].filter((r) => r.trim().length > 0),
       ),
     );
-    const normalBuildByCommit = new Map<string, boolean>();
+    const replayPipelineKeys = new Set<string>();
+    for (const r of replayRows) {
+      const repo = r['repo_ref'] ? String(r['repo_ref']).trim() : '';
+      const pipe = r['pipeline_uuid'] ? String(r['pipeline_uuid']).trim() : '';
+      if (repo && pipe) replayPipelineKeys.add(`${repo}\u0000${pipe}`);
+    }
+
+    const ordinaryBuildByRepoCommit = new Map<
+      string,
+      { passed: boolean | null; totalCases: number | null }
+    >();
+
     for (const repoRef of candidateRepos) {
-      const checkRows = await db.queryRows<{ commit_sha: string; failed: unknown }>(
-        `SELECT commit_sha, failed
+      // 1. Collect explicit non-replay signal.build_status entries for this repo
+      const buildSigRows = await db.queryRows<{ details: unknown }>(
+        `SELECT details FROM signals
+         WHERE kind = 'build_status' AND product = 'bitbucket' AND source_ref LIKE ?
+         ORDER BY occurred_at ASC, id ASC`,
+        [`bitbucket:build-status:${repoRef}:%`],
+      );
+      const buildStateByPipeline = new Map<string, boolean>();
+      const buildStateByCommit = new Map<string, boolean>();
+      for (const sRow of buildSigRows) {
+        const d = parseJsonCol<{
+          repo?: string;
+          commit?: string;
+          pipelineUuid?: string | null;
+          state?: string;
+        }>(sRow.details, {});
+        if (d.repo !== repoRef || !d.commit) continue;
+        if (d.state !== 'SUCCESSFUL' && d.state !== 'FAILED') continue;
+        const pipe = d.pipelineUuid?.trim() ?? '';
+        if (pipe && replayPipelineKeys.has(`${repoRef}\u0000${pipe}`)) continue;
+        const passed = d.state === 'SUCCESSFUL';
+        if (pipe) {
+          buildStateByPipeline.set(`${repoRef}\u0000${d.commit}\u0000${pipe}`, passed);
+        }
+        buildStateByCommit.set(`${repoRef}\u0000${d.commit}`, passed);
+      }
+
+      // 2. Collect authoritative ordinary_build records created by report.test_report
+      const ordSigRows = await db.queryRows<{ details: unknown }>(
+        `SELECT details FROM signals
+         WHERE kind = 'ordinary_build' AND product = 'bitbucket' AND source_ref LIKE ?
+         ORDER BY occurred_at ASC, id ASC`,
+        [`bitbucket:ordinary-build:${repoRef}:%`],
+      );
+      const authoritativePipes = new Set<string>();
+      for (const oRow of ordSigRows) {
+        const d = parseJsonCol<{
+          repo?: string;
+          commit?: string;
+          pipelineUuid?: string;
+          ordinaryBuildPassed?: boolean | null;
+          totalCases?: number;
+        }>(oRow.details, {});
+        if (d.repo !== repoRef || !d.commit || !d.pipelineUuid) continue;
+        authoritativePipes.add(`${repoRef}\u0000${d.pipelineUuid}`);
+        const passed =
+          typeof d.ordinaryBuildPassed === 'boolean' ? d.ordinaryBuildPassed : null;
+        const totalCases =
+          typeof d.totalCases === 'number' && Number.isInteger(d.totalCases) && d.totalCases > 0
+            ? d.totalCases
+            : null;
+        ordinaryBuildByRepoCommit.set(`${repoRef}\u0000${d.commit}`, { passed, totalCases });
+      }
+
+      // 3. Reconcile legacy / direct test_report_checks rows without authoritative ordinary_build signals
+      const checkRows = await db.queryRows<{
+        commit_sha: string;
+        pipeline_uuid: string;
+        total_cases: number;
+        present: unknown;
+        failed: unknown;
+      }>(
+        `SELECT commit_sha, pipeline_uuid, total_cases, present, failed
          FROM test_report_checks
          WHERE repo_ref = ?
-         ORDER BY checked_at ASC`,
+         ORDER BY checked_at ASC, id ASC`,
         [repoRef],
       );
       for (const chk of checkRows) {
         const sha = String(chk.commit_sha ?? '').trim();
+        const pipe = String(chk.pipeline_uuid ?? '').trim();
         if (!sha) continue;
+        if (pipe && authoritativePipes.has(`${repoRef}\u0000${pipe}`)) continue;
+        const presentArr = parseJsonCol<string[]>(chk.present, []);
         const failedArr = parseJsonCol<string[]>(chk.failed, []);
-        normalBuildByCommit.set(sha, failedArr.length === 0);
+        const totalCases = Number(chk.total_cases ?? 0);
+        const key = `${repoRef}\u0000${sha}`;
+
+        if (failedArr.length > 0) {
+          ordinaryBuildByRepoCommit.set(key, {
+            passed: false,
+            totalCases: totalCases > 0 ? totalCases : null,
+          });
+        } else if (pipe && buildStateByPipeline.has(`${repoRef}\u0000${sha}\u0000${pipe}`)) {
+          ordinaryBuildByRepoCommit.set(key, {
+            passed: buildStateByPipeline.get(`${repoRef}\u0000${sha}\u0000${pipe}`)!,
+            totalCases: totalCases > 0 ? totalCases : null,
+          });
+        } else if (totalCases > 0 && presentArr.length === totalCases) {
+          ordinaryBuildByRepoCommit.set(key, { passed: true, totalCases });
+        } else if (!ordinaryBuildByRepoCommit.has(key)) {
+          ordinaryBuildByRepoCommit.set(key, { passed: null, totalCases: null });
+        }
+      }
+
+      // 4. Fall back to explicit non-replay build_status if no test_report_checks existed for that commit
+      for (const [rcKey, passed] of buildStateByCommit.entries()) {
+        if (!ordinaryBuildByRepoCommit.has(rcKey)) {
+          ordinaryBuildByRepoCommit.set(rcKey, { passed, totalCases: null });
+        }
       }
     }
 
-    const revisions: RevisionReplayPoint[] = replayRows.map((row) => {
-      const pv = parseJsonCol<Record<string, unknown>>(row['per_version'], {});
-      const recordedPerVer = pv['perVersion'] as
-        | Record<string, { outcome?: string }>
-        | undefined;
-      const stepsArr = Array.isArray(pv)
-        ? (pv as Array<{
-            versionKey?: string;
-            path?: string;
-            testsSelected?: string[];
-            failedTests?: string[];
-          }>)
-        : null;
-      const testsSelected: string[] = Array.isArray(pv['testsSelected'])
-        ? (pv['testsSelected'] as string[])
-        : stepsArr
-          ? Array.from(new Set(stepsArr.flatMap((s) => s.testsSelected ?? [])))
-          : Array.from(
-              new Set(
-                Object.values(pv).flatMap((v) =>
-                  v && typeof v === 'object' && Array.isArray((v as { testsSelected?: unknown }).testsSelected)
-                    ? ((v as { testsSelected: string[] }).testsSelected)
-                    : [],
-                ),
-              ),
-            );
-      const outcomeFor = (
-        key: 'original' | 'overcorrection' | 'corrected',
-      ): 'pass' | 'fail' | 'unchecked' => {
-        const rec = recordedPerVer?.[key]?.outcome;
-        if (rec === 'pass' || rec === 'fail') return rec;
-        if (stepsArr) {
-          const st = stepsArr.find((s) => s.versionKey === key);
-          if (st) return (st.failedTests?.length ?? 0) > 0 ? 'fail' : 'pass';
-        }
-        const local = pv[key] as { outcome?: string } | undefined;
-        if (local?.outcome === 'pass' || local?.outcome === 'fail') return local.outcome;
-        return 'unchecked';
-      };
+    const currentChallengeRev = hole.challenge?.revision ?? null;
+    const revisions: RevisionReplayPoint[] = [];
+    const priorRevisionRevisions: RevisionReplayPoint[] = [];
 
-      const res = String(row['result']);
-      const challengeResult: RevisionReplayPoint['challengeResult'] =
-        res === 'pass' || res === 'miss' || res === 'inconclusive' ? res : 'unevaluated';
-      const correctedOutcome = outcomeFor('corrected');
-      const path = (String(row['path']) as RevisionReplayPoint['path']) || 'normal';
-      const commitSha = row['commit_sha'] ? String(row['commit_sha']) : 'unknown';
+    for (const row of replayRows) {
+      const rowId = String(row['id']);
+      const rowRev = Number(row['challenge_revision'] ?? 1);
+      const rowPath = (String(row['path']) as 'normal' | 'direct' | 'local') || 'normal';
+      const rowResult = String(row['result']);
+      const rowReason = row['reason'] ? String(row['reason']) : null;
+      const repoRef = row['repo_ref'] ? String(row['repo_ref']).trim() : null;
+      const commitSha = row['commit_sha'] ? String(row['commit_sha']).trim() || 'unknown' : 'unknown';
       const provenance = String(row['provenance']);
+      const createdAt = toIsoUtc(row['created_at']);
+      const recordedAt = toIsoUtc(row['finished_at'] ?? row['created_at']);
+      const pv = parseJsonCol<unknown>(row['per_version'], null);
 
-      let normalBuildPassed: boolean | null = null;
-      if (path === 'normal') {
-        if (normalBuildByCommit.has(commitSha)) {
-          normalBuildPassed = normalBuildByCommit.get(commitSha)!;
-        } else if (typeof pv['normalBuildPassed'] === 'boolean') {
-          normalBuildPassed = pv['normalBuildPassed'];
-        }
+      const decoded = decodeStoredReplay({
+        perVersion: pv,
+        rowPath,
+        rowResult,
+        rowReason,
+        versionSpecs: hole.challenge?.versions ?? [],
+        expectedSafeguardTests: expectedTests,
+      });
+
+      const targetBucket =
+        currentChallengeRev === null || rowRev === currentChallengeRev
+          ? revisions
+          : priorRevisionRevisions;
+
+      if (decoded.normal) {
+        const ordKey = repoRef ? `${repoRef}\u0000${commitSha}` : '';
+        const verifiedOrd = ordKey ? ordinaryBuildByRepoCommit.get(ordKey) : undefined;
+        const normalBuildPassed =
+          verifiedOrd !== undefined
+            ? verifiedOrd.passed
+            : provenance === 'recorded'
+              ? decoded.normal.recordedNormalBuildPassed
+              : null;
+        const ordinaryTotalCases =
+          verifiedOrd !== undefined
+            ? verifiedOrd.totalCases
+            : provenance === 'recorded'
+              ? decoded.normal.recordedOrdinaryTotalCases
+              : null;
+
+        targetBucket.push({
+          id: rowId,
+          commitSha,
+          recordedAt,
+          createdAt,
+          challengeRevision: rowRev,
+          repoRef,
+          normalBuildPassed,
+          ordinaryTotalCases,
+          challengeResult: decoded.normal.challengeResult,
+          path: 'normal',
+          testsSelected: decoded.normal.testsSelected,
+          expectedTests,
+          originalOutcome: decoded.normal.originalOutcome,
+          overcorrectionOutcome: decoded.normal.overcorrectionOutcome,
+          correctedOutcome: decoded.normal.correctedOutcome,
+          explanation: decoded.normal.explanation,
+          provenance,
+        });
       }
 
-      return {
-        id: String(row['id']),
-        commitSha,
-        recordedAt: toIsoUtc(row['finished_at'] ?? row['created_at']),
-        normalBuildPassed,
-        challengeResult,
-        path,
-        testsSelected,
-        expectedTests,
-        originalOutcome: outcomeFor('original'),
-        overcorrectionOutcome: outcomeFor('overcorrection'),
-        correctedOutcome,
-        explanation: row['reason'] ? String(row['reason']) : 'Replay recorded.',
-        provenance,
-      };
-    });
+      if (decoded.direct) {
+        targetBucket.push({
+          id: decoded.normal ? `${rowId}:direct` : rowId,
+          commitSha,
+          recordedAt,
+          createdAt,
+          challengeRevision: rowRev,
+          repoRef,
+          normalBuildPassed: null,
+          ordinaryTotalCases: null,
+          challengeResult: decoded.direct.challengeResult,
+          path: 'direct',
+          testsSelected: decoded.direct.testsSelected,
+          expectedTests,
+          originalOutcome: decoded.direct.originalOutcome,
+          overcorrectionOutcome: decoded.direct.overcorrectionOutcome,
+          correctedOutcome: decoded.direct.correctedOutcome,
+          explanation: decoded.direct.explanation,
+          provenance,
+        });
+      }
+
+      if (decoded.local) {
+        targetBucket.push({
+          id: rowId,
+          commitSha,
+          recordedAt,
+          createdAt,
+          challengeRevision: rowRev,
+          repoRef,
+          normalBuildPassed: null,
+          ordinaryTotalCases: null,
+          challengeResult: decoded.local.challengeResult,
+          path: 'local',
+          testsSelected: decoded.local.testsSelected,
+          expectedTests,
+          originalOutcome: decoded.local.originalOutcome,
+          overcorrectionOutcome: decoded.local.overcorrectionOutcome,
+          correctedOutcome: decoded.local.correctedOutcome,
+          explanation: decoded.local.explanation,
+          provenance,
+        });
+      }
+    }
 
     return runProtectionLossAnalysis({
       holeId: hole.id,
@@ -623,6 +804,7 @@ export function createEvidenceService(db: DbClient) {
       repairArtifactRef: hole.artifactRef,
       isDemo: hole.isDemo,
       revisions,
+      ...(priorRevisionRevisions.length > 0 ? { priorRevisionRevisions } : {}),
     });
   }
 
@@ -652,6 +834,36 @@ export function createEvidenceService(db: DbClient) {
     if (!hole) throw new Error('Hole not found.');
     if (hole.artifact_ref && /^[A-Z][A-Z0-9_]*-[1-9]\d*$/.test(hole.artifact_ref)) {
       return { holeId, issueKey: hole.artifact_ref, created: false };
+    }
+
+    // Only create a new loss repair work item when current evidence shows an actionable
+    // normal-build protection loss (never for queued, direct-only, protected, or restored cases).
+    const lostSafeguard = await db.queryOne<{ id: string }>(
+      `SELECT sg.id
+       FROM safeguards sg
+       JOIN safeguard_status ss ON ss.safeguard_id = sg.id
+       WHERE sg.hole_id = ? AND ss.status = 'protection_lost'
+       LIMIT 1`,
+      [holeId],
+    );
+    let hasCurrentLoss = Boolean(lostSafeguard);
+    if (!hasCurrentLoss) {
+      const inv = await investigateProtectionLoss(holeId);
+      const latestEvaluatedNormal = inv
+        ? [...inv.revisions]
+            .reverse()
+            .find(
+              (r) =>
+                r.path === 'normal' &&
+                (r.challengeResult === 'pass' || r.challengeResult === 'miss'),
+            )
+        : null;
+      hasCurrentLoss = latestEvaluatedNormal?.challengeResult === 'miss';
+    }
+    if (!hasCurrentLoss) {
+      throw new Error(
+        'Cannot create a repair work item without an active normal-build protection loss.',
+      );
     }
 
     const summary = `Restore ${hole.fv_name ?? 'safeguard'} protection in ${hole.area_name ?? hole.project_id}`.slice(0, 240);

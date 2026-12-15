@@ -578,6 +578,7 @@ export const SAMPLE_PAYMENT_INVESTIGATION: ProtectionLossInvestigation = investi
     commitSha: r.commitSha,
     recordedAt: r.recordedAt,
     normalBuildPassed: r.path === 'normal' ? true : null,
+    ordinaryTotalCases: r.path === 'normal' ? r.testsSelected.length : null,
     challengeResult: r.result === 'queued' ? 'unevaluated' : r.result,
     path: r.path,
     testsSelected: r.testsSelected,

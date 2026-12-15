@@ -270,11 +270,18 @@ export function createCaptureService(deps: CaptureServiceDeps) {
       explicitPrefix: stage1.explicitPrefix,
     });
 
-    const llmRes = await llm.callJson({
-      tier: 'small',
-      messages: llmMessages,
-      schema: LlmClassificationOutputSchema,
-    });
+    // Keep internal JSM comments out of any external AI provider path (rules-only inside Atlassian).
+    const llmRes = input.isInternalJsm
+      ? {
+          ok: false as const,
+          budgetExhausted: false,
+          reason: 'Internal JSM comments are processed locally in rules-only mode',
+        }
+      : await llm.callJson({
+          tier: 'small',
+          messages: llmMessages,
+          schema: LlmClassificationOutputSchema,
+        });
 
     const decision = decideClassification({
       stage1:
@@ -1149,7 +1156,8 @@ export function createCaptureService(deps: CaptureServiceDeps) {
     }
 
     const usage = await getTodayLlmUsage(db);
-    const budgetExhausted = usage.small.calls >= settings.llmDailyCallsSmall;
+    const modelEnabled = llm.isEnabled ? llm.isEnabled() : false;
+    const budgetExhausted = modelEnabled && usage.small.calls >= settings.llmDailyCallsSmall;
 
     const issueClues = await queryByIds<{ clue: string }>(
       db,

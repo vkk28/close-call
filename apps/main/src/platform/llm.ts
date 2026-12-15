@@ -39,9 +39,9 @@ export interface LlmCallFallback {
 
 export type LlmCallResult<T> = LlmCallSuccess<T> | LlmCallFallback;
 
-const FALLBACK_MODELS: Record<LlmTier, string[]> = {
-  small: ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'],
-  large: ['gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.1-flash-lite'],
+const APPROVED_MODELS: Record<LlmTier, readonly string[]> = {
+  small: ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'],
+  large: ['gemini-3.5-flash', 'gemini-3.1-flash-lite'],
 };
 
 const EXCLUDED_MODEL_RE =
@@ -58,8 +58,17 @@ export function getGeminiApiKey(): string {
   return (process.env['GEMINI_API_KEY'] ?? '').trim();
 }
 
+/**
+ * Explicit opt-in gate for external Gemini API processing.
+ * Key presence alone NEVER enables outbound requests: public installs default to rules-only mode
+ * inside Atlassian until `CLOSE_CALL_ENABLE_GEMINI=true` is explicitly set in an eligible environment.
+ */
+export function isExternalLlmOptedIn(): boolean {
+  return (process.env['CLOSE_CALL_ENABLE_GEMINI'] ?? '').trim().toLowerCase() === 'true';
+}
+
 export function isLlmConfigured(): boolean {
-  return getGeminiApiKey().length > 0;
+  return isExternalLlmOptedIn() && getGeminiApiKey().length > 0;
 }
 
 async function defaultGeminiFetch(
@@ -81,10 +90,6 @@ async function defaultGeminiFetch(
 interface GeminiListedModel {
   name?: string;
   supportedGenerationMethods?: string[];
-}
-
-interface GeminiListResponse {
-  models?: GeminiListedModel[];
 }
 
 interface GeminiPart {
@@ -153,35 +158,27 @@ export function pickGeminiModel(tier: LlmTier, listed: GeminiListedModel[]): str
   return rankGeminiModels(tier, listed)[0] ?? null;
 }
 
-async function resolveModelsForTier(
-  tier: LlmTier,
-  apiKey: string,
-  fetchFn: LlmFetchFn,
-): Promise<string[]> {
+/**
+ * Resolves only explicitly approved models for the tier (no unverified `/models` discovery
+ * requests, which cannot establish pricing or eligibility).
+ */
+function resolveApprovedModelsForTier(tier: LlmTier, explicitModels?: readonly string[]): string[] {
+  if (explicitModels && explicitModels.length > 0) {
+    const clean = explicitModels.map((m) => m.trim()).filter(Boolean);
+    if (clean.length > 0) {
+      const pinned = cachedModels[tier]?.[0];
+      if (pinned && clean.includes(pinned)) {
+        return [pinned, ...clean.filter((m) => m !== pinned)];
+      }
+      return clean;
+    }
+  }
   const envOverride = (
     tier === 'small' ? process.env['GEMINI_MODEL_SMALL'] : process.env['GEMINI_MODEL_LARGE']
   )?.trim();
   if (envOverride) return [envOverride];
   if (cachedModels[tier] && cachedModels[tier]!.length > 0) return cachedModels[tier]!;
-
-  try {
-    const res = await fetchFn(`${GEMINI_API_BASE}/models?pageSize=100`, {
-      method: 'GET',
-      headers: { 'x-goog-api-key': apiKey },
-    });
-    if (res.ok) {
-      const payload = (await res.json()) as GeminiListResponse;
-      const ranked = rankGeminiModels(tier, payload.models ?? []);
-      if (ranked.length > 0) {
-        cachedModels[tier] = ranked;
-        return ranked;
-      }
-    }
-  } catch {
-    // Fall back to known active Gemini Flash models
-  }
-
-  return FALLBACK_MODELS[tier];
+  return [...APPROVED_MODELS[tier]];
 }
 
 function pinHealthyModel(tier: LlmTier, model: string, candidates: string[]): void {
@@ -207,6 +204,8 @@ function buildGeminiPayload(messages: LlmMessage[], maxTokens: number): Record<s
     contents.push({ role: 'user', parts: [{ text: 'Respond with valid JSON.' }] });
   }
 
+  const boundedMaxTokens = Math.max(1, Math.min(Math.floor(maxTokens), 4096));
+
   return {
     ...(systemParts.length > 0
       ? { systemInstruction: { parts: [{ text: systemParts.join('\n\n') }] } }
@@ -214,7 +213,7 @@ function buildGeminiPayload(messages: LlmMessage[], maxTokens: number): Record<s
     contents,
     generationConfig: {
       temperature: 0,
-      maxOutputTokens: Math.max(maxTokens, 2048),
+      maxOutputTokens: boundedMaxTokens,
       responseMimeType: 'application/json',
     },
   };
@@ -307,6 +306,7 @@ function tryParseJsonWithSchema<T>(raw: string, schema: z.ZodType<T>): T | null 
 }
 
 export interface LlmRunner {
+  isEnabled?: () => boolean;
   callJson<T>(params: {
     tier: LlmTier;
     messages: LlmMessage[];
@@ -317,14 +317,27 @@ export interface LlmRunner {
 }
 
 export interface GeminiRunnerOptions {
+  /**
+   * Explicit opt-in override for tests / controlled development runs.
+   * When omitted, requires `process.env['CLOSE_CALL_ENABLE_GEMINI'] === 'true'`.
+   * Key presence alone never enables outbound requests.
+   */
+  enabled?: boolean;
   apiKey?: string;
   fetchFn?: LlmFetchFn;
+  /** Optional explicit approved model list (used in tests or pinned deployments). */
+  models?: readonly string[];
 }
 
 export function createGeminiLlmRunner(db: DbClient, options: GeminiRunnerOptions = {}): LlmRunner {
   const fetchFn = options.fetchFn ?? defaultGeminiFetch;
+  const isOptedIn = () =>
+    options.enabled !== undefined ? Boolean(options.enabled) : isExternalLlmOptedIn();
+  const resolveApiKey = () => (options.apiKey ?? getGeminiApiKey()).trim();
 
   return {
+    isEnabled: () => isOptedIn() && resolveApiKey().length > 0,
+
     async callJson<T>({
       tier,
       messages,
@@ -338,7 +351,15 @@ export function createGeminiLlmRunner(db: DbClient, options: GeminiRunnerOptions
       timeoutMs?: number;
       maxTokens?: number;
     }): Promise<LlmCallResult<T>> {
-      const apiKey = (options.apiKey ?? getGeminiApiKey()).trim();
+      // Enforce explicit opt-in BEFORE any model lookup, reservation, or outbound request.
+      if (!isOptedIn()) {
+        return {
+          ok: false,
+          budgetExhausted: false,
+          reason: 'External Gemini API is disabled (rules-only mode)',
+        };
+      }
+      const apiKey = resolveApiKey();
       if (!apiKey) {
         return {
           ok: false,
@@ -355,25 +376,23 @@ export function createGeminiLlmRunner(db: DbClient, options: GeminiRunnerOptions
         let outputTokens = 0;
         let request = messages;
         for (let attempt = 0; attempt < 2; attempt += 1) {
-          const day = await reserveCall(db, tier, cap);
-          if (!day) {
-            return {
-              ok: false,
-              budgetExhausted: true,
-              reason: `Daily ${tier}-tier LLM call budget (${cap}) reached`,
-            };
-          }
-
-          // Discovery and all failover attempts share the caller's deadline.
-          const candidates = await beforeDeadline(deadline, () =>
-            resolveModelsForTier(tier, apiKey, fetchFn),
-          );
+          const candidates = resolveApprovedModelsForTier(tier, options.models);
           const body = JSON.stringify(buildGeminiPayload(request, maxTokens));
-          let chosenModel = candidates[0] ?? FALLBACK_MODELS[tier][0]!;
+          let chosenModel = candidates[0] ?? APPROVED_MODELS[tier][0]!;
           let response: GeminiGenerateResponse | null = null;
+          let responseDay: string | null = null;
           let lastHttpStatus: number | null = null;
 
           for (const model of candidates.slice(0, 4)) {
+            // Reserve ONE atomic slot per outbound generation POST (including failover and JSON repair).
+            const day = await reserveCall(db, tier, cap);
+            if (!day) {
+              return {
+                ok: false,
+                budgetExhausted: true,
+                reason: `Daily ${tier}-tier LLM call budget (${cap}) reached`,
+              };
+            }
             const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
             const httpRes = await beforeDeadline(deadline, () =>
               fetchFn(url, {
@@ -387,6 +406,7 @@ export function createGeminiLlmRunner(db: DbClient, options: GeminiRunnerOptions
             );
             if (httpRes.ok) {
               chosenModel = model;
+              responseDay = day;
               pinHealthyModel(tier, model, candidates);
               response = (await beforeDeadline(deadline, () =>
                 httpRes.json(),
@@ -394,14 +414,18 @@ export function createGeminiLlmRunner(db: DbClient, options: GeminiRunnerOptions
               break;
             }
             lastHttpStatus = httpRes.status;
-            // Fail over to the next active free-tier model on transient overload or unavailable model.
-            if (httpRes.status === 503 || httpRes.status === 404 || httpRes.status === 429) {
+            // Stop immediately on 429 rate limits (never burn additional slots failing over).
+            if (httpRes.status === 429) {
+              throw new LlmHttpError(429);
+            }
+            // Fail over to the next explicitly approved model on 503/404, reserving a fresh slot.
+            if (httpRes.status === 503 || httpRes.status === 404) {
               continue;
             }
             throw new LlmHttpError(httpRes.status);
           }
 
-          if (!response) {
+          if (!response || !responseDay) {
             throw new LlmHttpError(lastHttpStatus ?? 500);
           }
 
@@ -410,7 +434,7 @@ export function createGeminiLlmRunner(db: DbClient, options: GeminiRunnerOptions
           await db.execute(
             `UPDATE llm_usage SET input_tokens = input_tokens + ?, output_tokens = output_tokens + ?
              WHERE day = ? AND tier = ?`,
-            [inTok, outTok, day, tier],
+            [inTok, outTok, responseDay, tier],
           );
           inputTokens += inTok;
           outputTokens += outTok;

@@ -122,3 +122,223 @@ export function interpretReplayResults(params: {
     },
   };
 }
+
+export type VariantOutcome = 'pass' | 'fail' | 'unchecked';
+
+export interface DecodedReplayPath {
+  path: 'normal' | 'direct' | 'local';
+  challengeResult: 'pass' | 'miss' | 'inconclusive' | 'unevaluated';
+  testsSelected: string[];
+  originalOutcome: VariantOutcome;
+  overcorrectionOutcome: VariantOutcome;
+  correctedOutcome: VariantOutcome;
+  explanation: string;
+  recordedNormalBuildPassed: boolean | null;
+  recordedOrdinaryTotalCases: number | null;
+}
+
+export interface DecodeStoredReplayParams {
+  perVersion: unknown;
+  rowPath: 'normal' | 'direct' | 'local';
+  rowResult: string;
+  rowReason?: string | null;
+  versionSpecs?: ChallengeVersionSpec[];
+  expectedSafeguardTests?: string[];
+}
+
+export interface DecodedStoredReplay {
+  normal: DecodedReplayPath | null;
+  direct: DecodedReplayPath | null;
+  local: DecodedReplayPath | null;
+}
+
+const DEFAULT_VERSION_SPECS: ChallengeVersionSpec[] = [
+  { key: 'original', expect: 'fail', intendedTests: [] },
+  { key: 'overcorrection', expect: 'fail', intendedTests: [] },
+  { key: 'corrected', expect: 'pass', intendedTests: [] },
+];
+
+function normalizeStepInput(raw: unknown): ReplayStepInput | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const versionKey = rec['versionKey'];
+  if (versionKey !== 'original' && versionKey !== 'overcorrection' && versionKey !== 'corrected') {
+    return null;
+  }
+  const path = rec['path'] === 'direct' ? 'direct' : rec['path'] === 'normal' ? 'normal' : null;
+  if (!path) return null;
+  const testsSelected = Array.isArray(rec['testsSelected'])
+    ? rec['testsSelected'].filter((t): t is string => typeof t === 'string')
+    : [];
+  const failedTests = Array.isArray(rec['failedTests'])
+    ? rec['failedTests'].filter((t): t is string => typeof t === 'string')
+    : [];
+  return {
+    versionKey,
+    path,
+    patchDidNotApply: Boolean(rec['patchDidNotApply']),
+    errorOrTimeout: Boolean(rec['errorOrTimeout']),
+    testsSelected,
+    failedTests,
+  };
+}
+
+function outcomeFromSteps(
+  steps: ReplayStepInput[],
+  versionKey: ChallengeVersionKey,
+): VariantOutcome {
+  const matching = steps.filter((s) => s.versionKey === versionKey);
+  if (matching.length !== 1) return 'unchecked';
+  const step = matching[0]!;
+  if (step.patchDidNotApply || step.errorOrTimeout) return 'unchecked';
+  return step.failedTests.length > 0 ? 'fail' : 'pass';
+}
+
+function outcomeFromRecordEntry(entry: unknown): VariantOutcome {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return 'unchecked';
+  const rec = entry as Record<string, unknown>;
+  if (rec['patchDidNotApply'] === true || rec['errorOrTimeout'] === true) return 'unchecked';
+  if (rec['outcome'] === 'pass' || rec['outcome'] === 'fail') return rec['outcome'];
+  return 'unchecked';
+}
+
+/**
+ * Shared single decoder for all stored `replays.per_version` formats:
+ * - Bridge `report.replay_result` step arrays (separating `normal` and `direct` steps regardless of order)
+ * - Recorded sample runs (`{ perVersion, testsSelected, normalBuildPassed? }`)
+ * - Local attested drills (`{ original, overcorrection, corrected }`)
+ * - Queued / empty rows (all variants `unchecked`, result `unevaluated`)
+ */
+export function decodeStoredReplay(params: DecodeStoredReplayParams): DecodedStoredReplay {
+  const { perVersion, rowPath, rowResult, rowReason } = params;
+  const specs =
+    params.versionSpecs && params.versionSpecs.length > 0
+      ? params.versionSpecs
+      : DEFAULT_VERSION_SPECS;
+  const expectedTests = params.expectedSafeguardTests ?? [];
+  const isQueued = rowResult === 'queued';
+
+  if (Array.isArray(perVersion)) {
+    const steps = perVersion
+      .map((item) => normalizeStepInput(item))
+      .filter((s): s is ReplayStepInput => s !== null);
+    const normalSteps = steps.filter((s) => s.path === 'normal');
+    const directSteps = steps.filter((s) => s.path === 'direct');
+    const interp = interpretReplayResults({
+      versionSpecs: specs,
+      expectedSafeguardTests: expectedTests,
+      steps,
+    });
+
+    let normal: DecodedReplayPath | null = null;
+    if (normalSteps.length > 0 || (rowPath === 'normal' && directSteps.length === 0)) {
+      const normalTests = Array.from(new Set(normalSteps.flatMap((s) => s.testsSelected))).sort();
+      const challengeResult: DecodedReplayPath['challengeResult'] = isQueued
+        ? 'unevaluated'
+        : normalSteps.length === 0
+          ? 'inconclusive'
+          : interp.normalOutcome;
+      normal = {
+        path: 'normal',
+        challengeResult,
+        testsSelected: normalTests,
+        originalOutcome: outcomeFromSteps(normalSteps, 'original'),
+        overcorrectionOutcome: outcomeFromSteps(normalSteps, 'overcorrection'),
+        correctedOutcome: outcomeFromSteps(normalSteps, 'corrected'),
+        explanation: isQueued
+          ? 'Replay queued; waiting for normal-build results.'
+          : rowReason && rowReason.trim().length > 0
+            ? rowReason
+            : interp.reason,
+        recordedNormalBuildPassed: null,
+        recordedOrdinaryTotalCases: null,
+      };
+    }
+
+    let direct: DecodedReplayPath | null = null;
+    if (directSteps.length > 0) {
+      const directTests = Array.from(new Set(directSteps.flatMap((s) => s.testsSelected))).sort();
+      const directEval = evaluateSinglePath(specs, directSteps);
+      const directResult: DecodedReplayPath['challengeResult'] = isQueued
+        ? 'unevaluated'
+        : directEval.outcome;
+      direct = {
+        path: 'direct',
+        challengeResult: directResult,
+        testsSelected: directTests,
+        originalOutcome: outcomeFromSteps(directSteps, 'original'),
+        overcorrectionOutcome: outcomeFromSteps(directSteps, 'overcorrection'),
+        correctedOutcome: outcomeFromSteps(directSteps, 'corrected'),
+        explanation:
+          directEval.outcome === 'pass'
+            ? 'Direct file run rejected both defective variants (diagnostic only; does not prove normal-build discovery).'
+            : directEval.reason,
+        recordedNormalBuildPassed: null,
+        recordedOrdinaryTotalCases: null,
+      };
+    }
+
+    return { normal, direct, local: null };
+  }
+
+  const pv =
+    perVersion && typeof perVersion === 'object' && !Array.isArray(perVersion)
+      ? (perVersion as Record<string, unknown>)
+      : {};
+  const recordedPerVer =
+    pv['perVersion'] && typeof pv['perVersion'] === 'object' && !Array.isArray(pv['perVersion'])
+      ? (pv['perVersion'] as Record<string, unknown>)
+      : null;
+
+  const pick = (key: ChallengeVersionKey): VariantOutcome => {
+    if (recordedPerVer && key in recordedPerVer) {
+      return outcomeFromRecordEntry(recordedPerVer[key]);
+    }
+    return outcomeFromRecordEntry(pv[key]);
+  };
+
+  const testsSelected: string[] = Array.isArray(pv['testsSelected'])
+    ? pv['testsSelected'].filter((t): t is string => typeof t === 'string')
+    : Array.from(
+        new Set(
+          (['original', 'overcorrection', 'corrected'] as const).flatMap((key) => {
+            const entry = (recordedPerVer?.[key] ?? pv[key]) as { testsSelected?: unknown } | undefined;
+            return Array.isArray(entry?.testsSelected)
+              ? entry.testsSelected.filter((t): t is string => typeof t === 'string')
+              : [];
+          }),
+        ),
+      ).sort();
+
+  const challengeResult: DecodedReplayPath['challengeResult'] = isQueued
+    ? 'unevaluated'
+    : rowResult === 'pass' || rowResult === 'miss' || rowResult === 'inconclusive'
+      ? rowResult
+      : 'unevaluated';
+
+  const decoded: DecodedReplayPath = {
+    path: rowPath,
+    challengeResult,
+    testsSelected,
+    originalOutcome: pick('original'),
+    overcorrectionOutcome: pick('overcorrection'),
+    correctedOutcome: pick('corrected'),
+    explanation: isQueued
+      ? 'Replay queued; waiting for normal-build results.'
+      : rowReason && rowReason.trim().length > 0
+        ? rowReason
+        : 'Replay recorded.',
+    recordedNormalBuildPassed:
+      typeof pv['normalBuildPassed'] === 'boolean' ? pv['normalBuildPassed'] : null,
+    recordedOrdinaryTotalCases:
+      typeof pv['ordinaryTotalCases'] === 'number' && Number.isInteger(pv['ordinaryTotalCases']) && pv['ordinaryTotalCases'] >= 0
+        ? pv['ordinaryTotalCases']
+        : null,
+  };
+
+  return {
+    normal: rowPath === 'normal' ? decoded : null,
+    direct: rowPath === 'direct' ? decoded : null,
+    local: rowPath === 'local' ? decoded : null,
+  };
+}

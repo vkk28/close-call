@@ -224,9 +224,63 @@ describe('M5 signed Bitbucket bridge, test-report watch, replay lifecycle, and g
       reason: 'tests not selected in the normal build',
     });
 
+    // P0-1 Case 1: Investigation separates 1 normal test from 3 direct tests and diagnoses discovery_gap
+    const invDiscovery = await evidence.investigateProtectionLoss('01HOLE_M5_0000000000000001');
+    const normalDiscovery = invDiscovery?.revisions.find(
+      (r) => r.path === 'normal' && r.commitSha === 'sha2000',
+    );
+    const directDiscovery = invDiscovery?.revisions.find(
+      (r) => r.path === 'direct' && r.commitSha === 'sha2000',
+    );
+    expect(normalDiscovery?.testsSelected).toEqual([T_TOTAL]);
+    expect(directDiscovery?.testsSelected).toEqual([T_BOTH, T_RETRY, T_SECOND].sort());
+    expect(directDiscovery?.originalOutcome).toBe('fail');
+    expect(invDiscovery?.mechanism).toBe('discovery_gap');
+    const detailDiscovery = await evidence.getHoleDetail('01HOLE_M5_0000000000000001');
+    expect(detailDiscovery?.claimCard?.originalDefect).toBe('survived');
+
+    // Reversing step order in report.replay_result produces the exact same diagnosis & test separation
+    const relRev = await postSigned({
+      type: 'lookup.relevance',
+      sentAt: new Date().toISOString(),
+      payload: { repo: 'ws/demo-billing', commit: 'sha2002', changedPaths: ['tests/operations_check.py'] },
+    });
+    const relRevData = JSON.parse(relRev.body) as { challengesToReplay: Array<{ runId: string }> };
+    const reversedReplay = await postSigned({
+      type: 'report.replay_result',
+      sentAt: new Date().toISOString(),
+      payload: {
+        runId: relRevData.challengesToReplay[0]!.runId,
+        repo: 'ws/demo-billing',
+        commit: 'sha2002',
+        pipelineUuid: 'pipe-2-rev',
+        steps: [
+          { versionKey: 'corrected', path: 'direct', patchDidNotApply: false, testsSelected: [T_RETRY, T_SECOND, T_BOTH], failedTests: [] },
+          { versionKey: 'overcorrection', path: 'direct', patchDidNotApply: false, testsSelected: [T_RETRY, T_SECOND, T_BOTH], failedTests: [T_SECOND, T_BOTH] },
+          { versionKey: 'original', path: 'direct', patchDidNotApply: false, testsSelected: [T_RETRY, T_SECOND, T_BOTH], failedTests: [T_RETRY, T_BOTH] },
+          { versionKey: 'corrected', path: 'normal', patchDidNotApply: false, testsSelected: [T_TOTAL], failedTests: [] },
+          { versionKey: 'overcorrection', path: 'normal', patchDidNotApply: false, testsSelected: [T_TOTAL], failedTests: [T_TOTAL] },
+          { versionKey: 'original', path: 'normal', patchDidNotApply: false, testsSelected: [T_TOTAL], failedTests: [] },
+        ],
+      },
+    });
+    expect(JSON.parse(reversedReplay.body)).toMatchObject({
+      accepted: true,
+      result: 'miss',
+      reason: 'tests not selected in the normal build',
+    });
+    const invReversed = await evidence.investigateProtectionLoss('01HOLE_M5_0000000000000001');
+    const normalRev = invReversed?.revisions.find((r) => r.path === 'normal' && r.commitSha === 'sha2002');
+    const directRev = invReversed?.revisions.find((r) => r.path === 'direct' && r.commitSha === 'sha2002');
+    expect(normalRev?.testsSelected).toEqual([T_TOTAL]);
+    expect(normalRev?.originalOutcome).toBe('pass');
+    expect(directRev?.testsSelected).toEqual([T_BOTH, T_RETRY, T_SECOND].sort());
+    expect(directRev?.originalOutcome).toBe('fail');
+    expect(invReversed?.mechanism).toBe('discovery_gap');
+
     expect(JSON.parse((await sendReplay('ws/demo-billing', 'sha2000')).body).accepted).toBe(false);
 
-    // Step 3: Patch no longer applies -> inconclusive
+    // Step 3: Patch no longer applies -> inconclusive, and original variant MUST be unchecked (never pass!)
     const rel2 = await postSigned({
       type: 'lookup.relevance',
       sentAt: new Date().toISOString(),
@@ -249,6 +303,93 @@ describe('M5 signed Bitbucket bridge, test-report watch, replay lifecycle, and g
       },
     });
     expect(JSON.parse(staleReplay.body).result).toBe('inconclusive');
+    const invPatchFail = await evidence.investigateProtectionLoss('01HOLE_M5_0000000000000001');
+    const patchFailRev = invPatchFail?.revisions.find(
+      (r) => r.path === 'normal' && r.commitSha === 'sha2500',
+    );
+    expect(patchFailRev?.challengeResult).toBe('inconclusive');
+    expect(patchFailRev?.originalOutcome).toBe('unchecked');
+    const detailPatchFail = await evidence.getHoleDetail('01HOLE_M5_0000000000000001');
+    expect(detailPatchFail?.claimCard?.originalDefect).toBe('unchecked');
+    expect(detailPatchFail?.claimCard?.evidenceCompleteness).toBe('partial');
+
+    // Step 3b: Timeout and incomplete reports also mark affected/missing variants unchecked
+    const relTimeout = await postSigned({
+      type: 'lookup.relevance',
+      sentAt: new Date().toISOString(),
+      payload: { repo: 'ws/demo-billing', commit: 'sha2501', changedPaths: ['ledger.py'] },
+    });
+    const relTimeoutData = JSON.parse(relTimeout.body) as { challengesToReplay: Array<{ runId: string }> };
+    const timeoutReplay = await postSigned({
+      type: 'report.replay_result',
+      sentAt: new Date().toISOString(),
+      payload: {
+        runId: relTimeoutData.challengesToReplay[0]!.runId,
+        repo: 'ws/demo-billing',
+        commit: 'sha2501',
+        pipelineUuid: 'pipe-2c',
+        steps: [
+          { versionKey: 'original', path: 'normal', patchDidNotApply: false, errorOrTimeout: true, testsSelected: [], failedTests: [] },
+          { versionKey: 'corrected', path: 'normal', patchDidNotApply: false, testsSelected: [T_TOTAL], failedTests: [] },
+        ],
+      },
+    });
+    expect(JSON.parse(timeoutReplay.body).result).toBe('inconclusive');
+    const invTimeout = await evidence.investigateProtectionLoss('01HOLE_M5_0000000000000001');
+    const timeoutRev = invTimeout?.revisions.find((r) => r.path === 'normal' && r.commitSha === 'sha2501');
+    expect(timeoutRev?.originalOutcome).toBe('unchecked');
+    expect(timeoutRev?.overcorrectionOutcome).toBe('unchecked');
+
+    // P0-1 Case 3: Four watched tests pass and a 5th unwatched test fails -> ordinary build MUST NOT report passed
+    await postSigned({
+      type: 'report.test_report',
+      sentAt: new Date().toISOString(),
+      payload: {
+        repo: 'ws/demo-billing',
+        branch: 'main',
+        commit: 'sha2000',
+        pipelineUuid: 'pipe-ord-partial-fail',
+        totalCases: 5,
+        cases: [
+          { id: T_TOTAL, status: 'passed' },
+          { id: T_RETRY, status: 'passed' },
+          { id: T_SECOND, status: 'passed' },
+          { id: T_BOTH, status: 'passed' },
+        ],
+        // Partial report without buildState/unwatchedFailureCount leaves ordinary build unknown
+      },
+    });
+    const invOrdUnknown = await evidence.investigateProtectionLoss('01HOLE_M5_0000000000000001');
+    expect(
+      invOrdUnknown?.revisions.find((r) => r.path === 'normal' && r.commitSha === 'sha2000')
+        ?.normalBuildPassed,
+    ).toBeNull();
+
+    // Explicit unwatched failure / FAILED buildState marks ordinary build failed (false)
+    await postSigned({
+      type: 'report.test_report',
+      sentAt: new Date().toISOString(),
+      payload: {
+        repo: 'ws/demo-billing',
+        branch: 'main',
+        commit: 'sha2000',
+        pipelineUuid: 'pipe-ord-explicit-fail',
+        totalCases: 5,
+        cases: [
+          { id: T_TOTAL, status: 'passed' },
+          { id: T_RETRY, status: 'passed' },
+          { id: T_SECOND, status: 'passed' },
+          { id: T_BOTH, status: 'passed' },
+        ],
+        unwatchedFailureCount: 1,
+        buildState: 'FAILED',
+      },
+    });
+    const invOrdFailed = await evidence.investigateProtectionLoss('01HOLE_M5_0000000000000001');
+    expect(
+      invOrdFailed?.revisions.find((r) => r.path === 'normal' && r.commitSha === 'sha2000')
+        ?.normalBuildPassed,
+    ).toBe(false);
 
     // Step 4: Restore discovery & passing replay -> clears to protected, adds Demonstrated (ci_confirmed), ZERO Observed!
     const rel3 = await postSigned({

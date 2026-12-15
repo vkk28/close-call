@@ -87,6 +87,9 @@ export const BridgeReportTestReportSchema = z.object({
       status: z.enum(['passed', 'failed', 'skipped', 'error']),
     }),
   ),
+  buildState: z.enum(['SUCCESSFUL', 'FAILED', 'STOPPED']).optional(),
+  ordinaryBuildPassed: z.boolean().optional(),
+  unwatchedFailureCount: z.number().int().min(0).optional(),
   isPullRequest: z.boolean().optional(),
   prId: z.string().max(64).nullable().optional(),
 });

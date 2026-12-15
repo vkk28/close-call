@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { AccountRoleSchema, AccountStateSchema, LayerKindSchema, UlidSchema } from './common.js';
 
 export const DEFAULT_SETTINGS = {
-  'llm.dailyCalls.small': 500,
-  'llm.dailyCalls.large': 50,
+  'llm.dailyCalls.small': 0,
+  'llm.dailyCalls.large': 0,
   'detection.minConfidence': 0.6,
   'map.windowDays': 90,
   'map.minCellCount': 3,
@@ -59,8 +59,8 @@ export const AccountMappingSchema = z.object({
 export type AccountMapping = z.infer<typeof AccountMappingSchema>;
 
 export const SettingsValuesSchema = z.object({
-  llmDailyCallsSmall: z.number().int().min(0).max(100000).default(500),
-  llmDailyCallsLarge: z.number().int().min(0).max(10000).default(50),
+  llmDailyCallsSmall: z.number().int().min(0).max(100000).default(0),
+  llmDailyCallsLarge: z.number().int().min(0).max(10000).default(0),
   detectionMinConfidence: z.number().min(0).max(1).default(0.6),
   mapWindowDays: z.number().int().min(7).max(365).default(90),
   mapMinCellCount: z.number().int().min(1).max(50).default(3),

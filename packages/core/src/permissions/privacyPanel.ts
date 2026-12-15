@@ -8,12 +8,14 @@ export const VERIFIED_PRIVACY_ROWS: readonly PrivacyHandlingRow[] = [
   },
   {
     information: 'Source code and diffs',
-    handling: 'Processed transiently in memory; never stored in Forge SQL or logs',
+    handling:
+      'Processed transiently in memory inside Atlassian; never stored in Forge SQL or logs. In public rules-only mode, zero code or diffs leave Atlassian',
     verified: true,
   },
   {
-    information: 'AI prompts and raw responses',
-    handling: 'Never retained in Forge SQL or application logs',
+    information: 'Optional external AI provider (Gemini)',
+    handling:
+      'Off by default on public installs (rules-only inside Atlassian; zero project text sent externally). Only if explicitly enabled in an eligible environment is bounded text sent transiently to Google under Google’s terms; prompts and responses are never retained in Forge SQL or logs',
     verified: true,
   },
   {

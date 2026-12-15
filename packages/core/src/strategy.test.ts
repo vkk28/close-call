@@ -6,6 +6,7 @@ import {
   buildPrivacyInspection,
   buildProtectionClaimCard,
   classifyDecisionDrift,
+  decodeStoredReplay,
   evaluateEvidenceFreshness,
   evaluatePlaygroundSequence,
   findCounterexample,
@@ -906,5 +907,113 @@ describe('Cross-team verification matrix (#2), Decision drift (#9), Dependencies
     });
     expect(privOutside.viewerAccessSummary).toContain('outside the project team');
     expect(privOutside.viewerAccessSummary).not.toContain('shared lesson');
+  });
+
+  it('decodes stored replay steps independently of order, keeps direct separate, marks failed patches/timeouts unchecked, and preserves creation ordering in investigateProtectionLoss', () => {
+    const steps = [
+      { versionKey: 'original', path: 'normal', patchDidNotApply: false, testsSelected: ['t1'], failedTests: [] },
+      { versionKey: 'overcorrection', path: 'normal', patchDidNotApply: false, testsSelected: ['t1'], failedTests: ['t1'] },
+      { versionKey: 'corrected', path: 'normal', patchDidNotApply: false, testsSelected: ['t1'], failedTests: [] },
+      { versionKey: 'original', path: 'direct', patchDidNotApply: false, testsSelected: ['t2', 't3', 't4'], failedTests: ['t2'] },
+      { versionKey: 'overcorrection', path: 'direct', patchDidNotApply: false, testsSelected: ['t2', 't3', 't4'], failedTests: ['t3'] },
+      { versionKey: 'corrected', path: 'direct', patchDidNotApply: false, testsSelected: ['t2', 't3', 't4'], failedTests: [] },
+    ];
+    const forward = decodeStoredReplay({
+      perVersion: steps,
+      rowPath: 'normal',
+      rowResult: 'miss',
+      expectedSafeguardTests: ['t1', 't2', 't3', 't4'],
+    });
+    const reversed = decodeStoredReplay({
+      perVersion: [...steps].reverse(),
+      rowPath: 'normal',
+      rowResult: 'miss',
+      expectedSafeguardTests: ['t1', 't2', 't3', 't4'],
+    });
+    expect(forward).toEqual(reversed);
+    expect(forward.normal?.testsSelected).toEqual(['t1']);
+    expect(forward.direct?.testsSelected).toEqual(['t2', 't3', 't4']);
+    expect(forward.normal?.originalOutcome).toBe('pass');
+    expect(forward.direct?.originalOutcome).toBe('fail');
+
+    const patchFail = decodeStoredReplay({
+      perVersion: [
+        { versionKey: 'original', path: 'normal', patchDidNotApply: true, testsSelected: [], failedTests: [] },
+        { versionKey: 'overcorrection', path: 'normal', patchDidNotApply: false, errorOrTimeout: true, testsSelected: [], failedTests: [] },
+        { versionKey: 'corrected', path: 'normal', patchDidNotApply: false, testsSelected: ['t1'], failedTests: [] },
+      ],
+      rowPath: 'normal',
+      rowResult: 'inconclusive',
+    });
+    expect(patchFail.normal?.originalOutcome).toBe('unchecked');
+    expect(patchFail.normal?.overcorrectionOutcome).toBe('unchecked');
+    expect(patchFail.normal?.correctedOutcome).toBe('pass');
+    expect(patchFail.normal?.challengeResult).toBe('inconclusive');
+
+    const queued = decodeStoredReplay({
+      perVersion: null,
+      rowPath: 'normal',
+      rowResult: 'queued',
+    });
+    expect(queued.normal?.challengeResult).toBe('unevaluated');
+    expect(queued.normal?.originalOutcome).toBe('unchecked');
+
+    const local = decodeStoredReplay({
+      perVersion: {
+        original: { outcome: 'fail', testsSelected: ['t1'] },
+        overcorrection: { outcome: 'fail', testsSelected: ['t1'] },
+        corrected: { outcome: 'pass', testsSelected: ['t1'] },
+      },
+      rowPath: 'local',
+      rowResult: 'pass',
+    });
+    expect(local.local?.challengeResult).toBe('pass');
+    expect(local.normal).toBeNull();
+
+    const orderedInv = investigateProtectionLoss({
+      holeId: '01HOLE_ORDER_TEST_00000001',
+      areaName: 'billing',
+      faultVectorName: 'retry',
+      challengeRevision: 1,
+      repairArtifactRef: null,
+      isDemo: false,
+      revisions: [
+        {
+          id: 'r2',
+          commitSha: 'newer_miss',
+          createdAt: '2026-12-14T09:10:00.000Z',
+          recordedAt: '2026-12-14T09:12:00.000Z',
+          normalBuildPassed: null,
+          challengeResult: 'miss',
+          path: 'normal',
+          testsSelected: ['t1'],
+          expectedTests: ['t1'],
+          originalOutcome: 'pass',
+          overcorrectionOutcome: 'fail',
+          correctedOutcome: 'pass',
+          explanation: 'newer miss',
+          provenance: 'ci_confirmed',
+        },
+        {
+          id: 'r1',
+          commitSha: 'older_pass',
+          createdAt: '2026-12-14T09:00:00.000Z',
+          recordedAt: '2026-12-14T09:20:00.000Z',
+          normalBuildPassed: null,
+          challengeResult: 'pass',
+          path: 'normal',
+          testsSelected: ['t1'],
+          expectedTests: ['t1'],
+          originalOutcome: 'fail',
+          overcorrectionOutcome: 'fail',
+          correctedOutcome: 'pass',
+          explanation: 'older pass finishing late',
+          provenance: 'ci_confirmed',
+        },
+      ],
+    });
+    expect(orderedInv.revisions.map((r) => r.commitSha)).toEqual(['older_pass', 'newer_miss']);
+    expect(orderedInv.transitions).toHaveLength(1);
+    expect(orderedInv.transitions[0]?.kind).toBe('lost');
   });
 });

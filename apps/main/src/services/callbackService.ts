@@ -394,8 +394,46 @@ export function createCallbackService(deps: CallbackServiceDeps) {
       );
     }
 
-    const applies = readQuestion(answers.applies, 'applies', sources, visibility);
-    const fit = readQuestion(answers.fit, 'fit', sources, visibility);
+    const rawApplies = readQuestion(answers.applies, 'applies', sources, visibility);
+    const rawFit = readQuestion(answers.fit, 'fit', sources, visibility);
+    const skippedGap = gaps.find((g) => /^Automated comparison skipped:/i.test(g)) ?? null;
+    const applySkippedNotice = <
+      T extends
+        | {
+            verdict: string;
+            explanation: string;
+            citations: unknown[];
+            openQuestion?: string | null;
+            hiddenDueToPermissions?: boolean;
+          }
+        | null,
+    >(
+      q: T,
+      manualHint: string,
+    ): T => {
+      if (
+        skippedGap &&
+        q &&
+        q.verdict === 'unknown' &&
+        q.citations.length === 0 &&
+        !q.hiddenDueToPermissions
+      ) {
+        return {
+          ...q,
+          explanation: skippedGap,
+          openQuestion: manualHint,
+        };
+      }
+      return q;
+    };
+    const applies = applySkippedNotice(
+      rawApplies,
+      'Review the lesson against your team’s Confluence pages and Jira issues manually.',
+    );
+    const fit = applySkippedNotice(
+      rawFit,
+      'Review the proposed fix manually and choose Adopt, Adapt (manual contrast pair), or Ask.',
+    );
     const outdated = [applies, fit].some((answer) => answer?.hiddenDueToPermissions === false);
     const visibleSources = sourcesChecked
       .filter((s) => visibility[s.sourceRef] === true)
@@ -487,12 +525,15 @@ export function createCallbackService(deps: CallbackServiceDeps) {
         [recipientId],
       );
       const evidenceRefs = new Set(parseJsonCol<string[]>(cpRow?.['receiver_evidence'], []));
+      const parsedPairExamples = cpRow
+        ? parseJsonCol<ContrastPair['examples']>(cpRow['examples'], [])
+        : [];
       const contrastPair: ContrastPair | null = cpRow
         ? {
             id: String(cpRow['id']),
             recipientId,
             callbackId: String(cpRow['callback_id']),
-            examples: parseJsonCol(cpRow['examples'], []),
+            examples: parsedPairExamples,
             rationaleShared: cpRow['rationale_shared'] ? String(cpRow['rationale_shared']) : null,
             // Never return previously stored excerpts. Use only evidence reconstructed for this viewer.
             receiverEvidence: evidenceRefs.size
@@ -506,6 +547,9 @@ export function createCallbackService(deps: CallbackServiceDeps) {
               ? String(cpRow['receiver_approved_by'])
               : null,
             sourceAcceptedBy: null,
+            isTemplate: parsedPairExamples.some((ex) =>
+              ex.label.startsWith('Editable template'),
+            ),
             createdAt: toIsoUtc(cpRow['created_at']),
             updatedAt: toIsoUtc(cpRow['updated_at']),
           }
@@ -908,6 +952,24 @@ export function createCallbackService(deps: CallbackServiceDeps) {
       });
       const sourcesByRef = new Map(body.fetchedSources.map((s) => [s.sourceRef, s]));
 
+      const isAvailabilityGap = (gap: string) =>
+        /^Automated comparison skipped:/i.test(gap) ||
+        /^AI comparison unavailable/i.test(gap);
+
+      const skippedComparisonGap = (budgetExhausted: boolean, reason: string): string =>
+        budgetExhausted
+          ? 'Automated comparison skipped: daily large-tier AI cap reached. Review the listed records manually and choose Adopt, Adapt, or Ask.'
+          : /disabled|not configured/i.test(reason)
+            ? 'Automated comparison skipped: external AI comparison is off (rules-only mode). Review your team’s records manually and choose Adopt, Adapt, or Ask.'
+            : 'Automated comparison skipped: AI comparison was temporarily unavailable. Review your team’s records manually or retry later.';
+
+      const skippedExplanation = (budgetExhausted: boolean, reason: string): string =>
+        budgetExhausted
+          ? 'Automated comparison was skipped because the daily large-tier AI cap was reached. Review your team’s records manually.'
+          : /disabled|not configured/i.test(reason)
+            ? 'Automated comparison was skipped because external AI comparison is disabled (rules-only mode). Review your team’s Confluence pages and Jira issues manually.'
+            : "The records checked don't settle this automatically because AI comparison was unavailable. Review your team's records manually.";
+
       if (body.fitOnly && body.existingApplies && body.existingProtection) {
         const msgs = buildExposureComparisonMessages({
           lesson: body.lesson,
@@ -928,11 +990,23 @@ export function createCallbackService(deps: CallbackServiceDeps) {
           ? enforceCitationRulesOnFit(llmRes.data.fit, sourcesByRef)
           : {
               verdict: 'unknown' as const,
-              explanation: "The records checked don't settle this.",
+              explanation: skippedExplanation(llmRes.budgetExhausted, llmRes.reason),
               citations: [],
-              openQuestion: 'Review whether the revised fix fits your documented rules.',
+              openQuestion:
+                'Review your team’s documented rules manually to decide whether the revised fix fits.',
               droppedCitations: 0,
             };
+
+        const existingCheckRow = await db.queryOne<{ gaps: unknown }>(
+          'SELECT gaps FROM exposure_checks WHERE id = ?',
+          [body.checkId],
+        );
+        const existingGaps = parseJsonCol<string[]>(existingCheckRow?.gaps, []);
+        // Clear any stale AI-availability warnings when reassessment succeeds; otherwise record why it was skipped.
+        const updatedGaps = existingGaps.filter((g) => !isAvailabilityGap(g));
+        if (!llmRes.ok) {
+          updatedGaps.push(skippedComparisonGap(llmRes.budgetExhausted, llmRes.reason));
+        }
 
         const answers = {
           applies: body.existingApplies,
@@ -942,9 +1016,9 @@ export function createCallbackService(deps: CallbackServiceDeps) {
 
         await db.execute(
           `UPDATE exposure_checks
-           SET status = 'done', answers = ?, checked_at = ?
+           SET status = 'done', answers = ?, gaps = ?, checked_at = ?
            WHERE id = ?`,
-          [JSON.stringify(answers), nowUtcSql(), body.checkId],
+          [JSON.stringify(answers), JSON.stringify(updatedGaps), nowUtcSql(), body.checkId],
         );
         await jobs.updateJob({
           jobId: body.jobId,
@@ -974,14 +1048,33 @@ export function createCallbackService(deps: CallbackServiceDeps) {
         body.targetProjectId,
         body.faultVectorId,
       );
+      const mergedExtraGaps = [...(body.extraGaps ?? [])];
+      if (!llmRes.ok) {
+        mergedExtraGaps.push(skippedComparisonGap(llmRes.budgetExhausted, llmRes.reason));
+      }
       const assembled = assembleExposureAnswers({
         lesson: body.lesson,
         proposedFix: body.proposedFix,
         sources: body.fetchedSources,
         llmResult: llmRes.ok ? llmRes.data : null,
         safeguards: protectionSafeguards,
-        extraGaps: body.extraGaps,
+        extraGaps: mergedExtraGaps,
       });
+      if (!llmRes.ok) {
+        const expText = skippedExplanation(llmRes.budgetExhausted, llmRes.reason);
+        assembled.applies = {
+          ...assembled.applies,
+          explanation: expText,
+          openQuestion:
+            'Review the lesson against your team’s Confluence pages and Jira issues manually.',
+        };
+        assembled.fit = {
+          ...assembled.fit,
+          explanation: expText,
+          openQuestion:
+            'Review the proposed fix manually and choose Adopt, Adapt (manual contrast pair), or Ask.',
+        };
+      }
 
       await db.execute(
         `UPDATE exposure_checks
@@ -1206,11 +1299,49 @@ export function createCallbackService(deps: CallbackServiceDeps) {
     actorAccountId: string;
     recipientId: string;
   }): Promise<ContrastPair> {
-    const rec = await db.queryOne<{ id: string; callback_id: string }>(
-      'SELECT id, callback_id FROM callback_recipients WHERE id = ?',
-      [params.recipientId],
-    );
+    const rec = await db.queryOne<{
+      id: string;
+      callback_id: string;
+      response_text: string | null;
+    }>('SELECT id, callback_id, response_text FROM callback_recipients WHERE id = ?', [
+      params.recipientId,
+    ]);
     if (!rec) throw new Error('Callback recipient not found.');
+
+    const check = await getExposureCheck(params.actorAccountId, rec.id);
+    const receiverEvidence = check?.fit?.citations ?? [];
+
+    // Deduplicate repeat clicks: if a draft ('proposed') contrast pair already exists for this
+    // recipient, return it cleanly rather than creating duplicate draft rows.
+    const existingProposed = await db.queryOne<Record<string, unknown>>(
+      `SELECT * FROM contrast_pairs
+       WHERE recipient_id = ? AND status = 'proposed'
+       ORDER BY created_at DESC LIMIT 1`,
+      [rec.id],
+    );
+    if (existingProposed) {
+      const existingExamples = parseJsonCol<ContrastPair['examples']>(
+        existingProposed['examples'],
+        [],
+      );
+      return {
+        id: String(existingProposed['id']),
+        recipientId: rec.id,
+        callbackId: String(existingProposed['callback_id']),
+        examples: existingExamples,
+        rationaleShared: existingProposed['rationale_shared']
+          ? String(existingProposed['rationale_shared'])
+          : null,
+        receiverEvidence,
+        status: 'proposed',
+        targetIssueId: String(existingProposed['target_issue_id']),
+        receiverApprovedBy: null,
+        sourceAcceptedBy: null,
+        isTemplate: existingExamples.some((ex) => ex.label.startsWith('Editable template')),
+        createdAt: toIsoUtc(existingProposed['created_at']),
+        updatedAt: toIsoUtc(existingProposed['updated_at']),
+      };
+    }
 
     const cb = await db.queryOne<{
       id: string;
@@ -1226,55 +1357,77 @@ export function createCallbackService(deps: CallbackServiceDeps) {
       'SELECT issue_id FROM close_calls WHERE id = ?',
       [cb.source_close_call_id],
     );
-    const check = await getExposureCheck(params.actorAccountId, rec.id);
+
+    const exceptionContext = [
+      rec.response_text ? `Reviewed exception note: ${rec.response_text}` : null,
+      check?.fit?.citations[0]?.quote ?? check?.fit?.explanation ?? null,
+    ]
+      .filter((s): s is string => Boolean(s && s.trim().length > 0))
+      .join('\n');
 
     const llmRes = await llm.callJson({
       tier: 'large',
       messages: buildContrastPairMessages({
         sourceLesson: cb.lesson,
         proposedFix: cb.proposed_fix ?? 'Blanket restriction',
-        receiverRuleExplanation:
-          check?.fit?.citations[0]?.quote ??
-          check?.fit?.explanation ??
-          'Conflicting receiving team rule',
+        receiverRuleExplanation: exceptionContext || 'Conflicting receiving team rule',
       }),
       schema: ProposedContrastPairLlmSchema,
     });
 
-    let examples = [
-      { label: 'Retry of A leaves one A', sequence: ['A', 'A'], expected: ['A'] },
+    const tokenRe = /^(?:[A-Z]|(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)$/;
+    const safeReviewedNote =
+      rec.response_text && rec.response_text.trim().length > 0 && safeForSharing(rec.response_text)
+        ? rec.response_text.trim().slice(0, 1000)
+        : null;
+
+    // Never silently substitute a hardcoded Payments pair for an unrelated policy when generation
+    // is disabled or unavailable. Provide a clearly labeled editable template built from the
+    // reviewed exception so the reviewer customizes examples explicitly before approving.
+    let examples: ContrastPair['examples'] = [
       {
-        label: 'Distinct operation B succeeds alongside A',
-        sequence: ['A', 'B'],
-        expected: ['A', 'B'],
+        label: 'Editable template — Bad case to block (edit before approving)',
+        sequence: ['X', 'X'],
+        expected: ['X'],
+      },
+      {
+        label: 'Editable template — Valid exception to keep (edit before approving)',
+        sequence: ['X', 'Y'],
+        expected: ['X', 'Y'],
       },
     ];
     let rationaleShared =
-      'Retrying the same operation must leave one effect, while a distinct authorized operation must still succeed.';
+      safeReviewedNote ??
+      'Editable template: explain which failure to block and which valid exception your team must preserve before sharing.';
+    let isTemplate = true;
 
     if (llmRes.ok) {
       const validated = validateContrastPair(llmRes.data);
       if (
         validated.valid &&
         validated.examples.every((ex) =>
-          [...ex.sequence, ...ex.expected].every((token) =>
-            /^(?:[A-Z]|(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)$/.test(token),
-          ),
+          [...ex.sequence, ...ex.expected].every((token) => tokenRe.test(token)),
         )
       ) {
         examples = validated.examples.map((ex, index) => ({
-          label: `Case ${index + 1}`,
+          label:
+            safeForSharing(ex.label) && ex.label.trim().length > 0
+              ? ex.label.trim().slice(0, 160)
+              : `Case ${index + 1}`,
           sequence: ex.sequence,
           expected: ex.expected,
         }));
         rationaleShared =
-          'The two cases differ in one operation and must produce different effects.';
+          safeReviewedNote ??
+          (safeForSharing(llmRes.data.rationaleShared)
+            ? llmRes.data.rationaleShared.trim().slice(0, 1000)
+            : 'The two cases differ in one operation and must produce different effects.');
+        isTemplate = false;
       }
     }
 
     const id = ulid();
     const now = nowUtcSql();
-    const receiverEvidence = check?.fit?.citations ?? [];
     const targetIssueId = cc?.issue_id ?? cb.source_close_call_id;
 
     await db.execute(
@@ -1306,6 +1459,7 @@ export function createCallbackService(deps: CallbackServiceDeps) {
       targetIssueId,
       receiverApprovedBy: null,
       sourceAcceptedBy: null,
+      isTemplate,
       createdAt: toIsoUtc(now),
       updatedAt: toIsoUtc(now),
     };
@@ -1313,23 +1467,97 @@ export function createCallbackService(deps: CallbackServiceDeps) {
 
   async function approveContrastPair(
     actorAccountId: string,
-    params: { pairId: string; rationaleShared: string },
-  ): Promise<{ pairId: string; status: 'receiver_approved' }> {
-    const now = nowUtcSql();
-    const result = await db.execute(
-      `UPDATE contrast_pairs
-       SET status = 'receiver_approved', rationale_shared = ?, receiver_approved_by = ?, updated_at = ?
-       WHERE id = ? AND status = 'proposed'`,
-      [params.rationaleShared.slice(0, 1000), actorAccountId, now, params.pairId],
+    params: {
+      pairId: string;
+      rationaleShared: string;
+      examples?: ContrastPair['examples'];
+      shareAdaptNote?: boolean;
+    },
+  ): Promise<{ pairId: string; status: 'receiver_approved'; sharedAdaptNote: boolean }> {
+    requireShareable(params.rationaleShared);
+    const tokenRe = /^(?:[A-Z]|(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)$/;
+    if (params.examples) {
+      if (params.examples.length !== 2) {
+        throw new Error('Exactly two contrasting examples are required.');
+      }
+      const [e1, e2] = params.examples;
+      for (const ex of [e1!, e2!]) {
+        requireShareable(ex.label);
+        if (![...ex.sequence, ...ex.expected].every((t) => tokenRe.test(t))) {
+          throw new Error(
+            'Contrast pair tokens must be de-identified single uppercase letters (e.g. A, B, X, Y) or HH:MM times.',
+          );
+        }
+      }
+      const checkValid = validateContrastPair({
+        examples: [
+          { ...e1!, sourceRule: 'source_lesson' },
+          { ...e2!, sourceRule: 'receiver_rule' },
+        ],
+        sharedAttributes: {},
+        varyingAttribute: 'operation',
+        rationaleShared: params.rationaleShared,
+      });
+      if (!checkValid.valid) {
+        throw new Error(checkValid.reason ?? 'Invalid contrast pair examples.');
+      }
+    }
+
+    const pairRow = await db.queryOne<{ id: string; recipient_id: string; status: string }>(
+      'SELECT id, recipient_id, status FROM contrast_pairs WHERE id = ?',
+      [params.pairId],
     );
+    if (!pairRow || pairRow.status !== 'proposed') {
+      throw new Error('Only a proposed pair can be approved.');
+    }
+
+    const now = nowUtcSql();
+    const result = params.examples
+      ? await db.execute(
+          `UPDATE contrast_pairs
+           SET status = 'receiver_approved', examples = ?, rationale_shared = ?, receiver_approved_by = ?, updated_at = ?
+           WHERE id = ? AND status = 'proposed'`,
+          [
+            JSON.stringify(params.examples),
+            params.rationaleShared.slice(0, 1000),
+            actorAccountId,
+            now,
+            params.pairId,
+          ],
+        )
+      : await db.execute(
+          `UPDATE contrast_pairs
+           SET status = 'receiver_approved', rationale_shared = ?, receiver_approved_by = ?, updated_at = ?
+           WHERE id = ? AND status = 'proposed'`,
+          [params.rationaleShared.slice(0, 1000), actorAccountId, now, params.pairId],
+        );
     if (!result.affectedRows) throw new Error('Only a proposed pair can be approved.');
+
+    let sharedAdaptNote = false;
+    if (params.shareAdaptNote) {
+      const rec = await db.queryOne<{ response: string | null; response_text: string | null }>(
+        'SELECT response, response_text FROM callback_recipients WHERE id = ?',
+        [pairRow.recipient_id],
+      );
+      if (rec?.response === 'adapt' && rec.response_text && safeForSharing(rec.response_text)) {
+        const shareRes = await db.execute(
+          `UPDATE callback_recipients
+           SET shared_back_at = ?
+           WHERE id = ? AND response = 'adapt' AND shared_back_at IS NULL`,
+          [now, pairRow.recipient_id],
+        );
+        sharedAdaptNote = shareRes.affectedRows > 0;
+      }
+    }
+
     await recordAudit(db, {
       actorAccountId,
       action: 'contrast_pair.receiver_approve',
       entity: 'contrast_pair',
       entityId: params.pairId,
+      details: { sharedAdaptNote, editedExamples: Boolean(params.examples) },
     });
-    return { pairId: params.pairId, status: 'receiver_approved' };
+    return { pairId: params.pairId, status: 'receiver_approved', sharedAdaptNote };
   }
 
   async function getPendingContrastPairs(viewerAccountId: string, sourceProjectId: string) {

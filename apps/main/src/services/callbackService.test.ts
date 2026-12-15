@@ -388,4 +388,314 @@ describe('M3 Teamwork Graph fallback, exposure checks, reassess fix, page rechec
     expect(postedComments[0]?.issue).toBe('10101');
     expect(postedComments[0]?.text).not.toContain('confluence:page:202');
   });
+
+  it('P0-2: keeps Adapt drafts private until approval, deduplicates repeat proposals, and uses a neutral editable template when generation is unavailable', async () => {
+    handle = await createTestDb();
+    const { db } = handle;
+
+    await db.execute(
+      `INSERT INTO areas (id, project_id, name, paths, created_by, created_at) VALUES
+       ('01AREA_SCHED_0000000000001', 'SCHED', 'cron-scheduler', '["scheduler/"]', 'acc_sched', CURRENT_TIMESTAMP),
+       ('01AREA_OPS_000000000000002', 'OPS', 'cron-scheduler', '["scheduler/"]', 'acc_ops', CURRENT_TIMESTAMP)`,
+    );
+    await db.execute(
+      `INSERT INTO close_calls
+       (id, project_id, issue_id, area_id, fault_vector_id, consequence, impact_class, save_layer_id,
+        path, status, origin, occurred_at, confirmed_at, created_at, updated_at, is_demo)
+       VALUES
+       ('01CC_ADAPT_PRIV_0000000001', 'SCHED', '20202', '01AREA_SCHED_0000000000001', ?,
+        'Recurring cron job double-dispatched during DST rollback', 'data_corruption', ?,
+        '[]', 'confirmed', 'explicit', '2026-12-10 10:00:00.000', '2026-12-10 10:05:00.000',
+        '2026-12-10 10:00:00.000', '2026-12-10 10:05:00.000', FALSE)`,
+      [DEFAULT_FV_IDS['retry_idempotency']!, DEFAULT_LAYER_IDS['human_review']!],
+    );
+    await db.execute(
+      `INSERT INTO signals
+       (id, close_call_id, kind, product, source_ref, content_hash, actor_account_id, occurred_at, details, created_at)
+       VALUES
+       ('01SIG_ADAPT_PRIV_000000001', '01CC_ADAPT_PRIV_0000000001', 'explicit', 'jira', 'jira:issue:20202', 'h', 'acc_sched',
+        '2026-12-10 10:00:00.000', '{}', '2026-12-10 10:00:00.000')`,
+    );
+
+    let llmCalls = 0;
+    let failProposalOnce = true;
+    const service = createCallbackService({
+      db,
+      llm: {
+        callJson: async () => {
+          llmCalls += 1;
+          if (failProposalOnce) {
+            failProposalOnce = false;
+            throw new Error('simulated transient proposal failure');
+          }
+          return { ok: false, budgetExhausted: false, reason: 'External LLM disabled' };
+        },
+      },
+      permissions: {
+        canBrowseProject: async () => true,
+        canEditIssue: async () => true,
+        canCreateIssue: async () => true,
+        canCreateJiraComponent: async () => true,
+        isProjectLead: async () => true,
+        isJiraAdmin: async () => true,
+        visibleTo: async (_v, refs) => Object.fromEntries(refs.map((r) => [r, true])),
+        isViewerInTeam: async () => true,
+        getTeamMemberAccountIds: async () => ['acc_sched', 'acc_ops'],
+      },
+      jobs: {
+        enqueue: async () => undefined,
+        publishRealtime: async () => undefined,
+        createRealtimeToken: async () => null,
+      },
+      productApi: {
+        getJiraIssueAsApp: async () => null,
+        getJiraCommentAsApp: async () => null,
+        getConfluenceCommentAsApp: async () => null,
+        getUserDisplayName: async () => 'Lead',
+        createWorkItemAsUser: async () => null,
+        createJiraComponentAsUser: async () => null,
+        addJiraCommentAsUser: async () => null,
+        addGenericNoticeCommentAsApp: async () => null,
+        listProjectVersionsAsApp: async () => [],
+        searchJiraIssuesAsApp: async () => [],
+        searchJiraIssuesAsUser: async () => [],
+        searchConfluencePagesAsUser: async () => [],
+        createConfluenceDraftAsApp: async () => null,
+      },
+      graphTransport: {
+        execute: async () => ({ status: 200, body: { data: {} } }),
+      },
+    });
+
+    const draft = await service.draftCallbackForCloseCall({
+      viewerAccountId: 'acc_sched',
+      closeCallId: '01CC_ADAPT_PRIV_0000000001',
+      sourceProjectId: 'SCHED',
+      sourceIssueId: '20202',
+      areaId: '01AREA_SCHED_0000000000001',
+      faultVectorId: DEFAULT_FV_IDS['retry_idempotency']!,
+      lesson: 'Deduplicate cron triggers across DST fallback windows.',
+      proposedFix: 'Block all second triggers within the same hour.',
+    });
+    expect(draft.callbackId).toBeTruthy();
+    await service.approveCallback('acc_sched', {
+      callbackId: draft.callbackId!,
+      lesson: 'Deduplicate cron triggers across DST fallback windows.',
+      proposedFix: 'Block all second triggers within the same hour.',
+    });
+
+    const inbox = await service.getCallbackInbox('acc_ops', 'OPS');
+    const recipientId = inbox.callbacks[0]!.recipientId!;
+
+    // 1. Save Adapt draft team-only (shareBack: false) -> ZERO source-visible replies and ZERO pending pairs
+    const saved = await service.respondToCallback('acc_ops', {
+      recipientId,
+      response: 'adapt',
+      responseText: 'Preserve manual operator replay triggers in the same hour.',
+      shareBack: false,
+    });
+    expect(saved.sharedBackAt).toBeNull();
+    expect((await service.getCallbackDrafts('SCHED'))[0]?.sharedResponses).toEqual([]);
+    expect(await service.getPendingContrastPairs('acc_sched', 'SCHED')).toEqual([]);
+
+    // 2. If proposeContrastPair throws, source STILL sees zero replies and zero pending pairs
+    await expect(
+      service.proposeContrastPair({ actorAccountId: 'acc_ops', recipientId }),
+    ).rejects.toThrow(/simulated transient proposal failure/);
+    expect((await service.getCallbackDrafts('SCHED'))[0]?.sharedResponses).toEqual([]);
+    expect(await service.getPendingContrastPairs('acc_sched', 'SCHED')).toEqual([]);
+
+    // 3. Retry proposeContrastPair with model unavailable -> neutral editable template (NOT Payments A,A -> A!)
+    const pairA = await service.proposeContrastPair({ actorAccountId: 'acc_ops', recipientId });
+    expect(llmCalls).toBe(2);
+    expect(pairA.isTemplate).toBe(true);
+    expect(pairA.examples[0]!.label).toContain('Editable template');
+    expect(JSON.stringify(pairA.examples)).not.toContain('Retry of A');
+    expect(JSON.stringify(pairA.examples)).not.toContain('shipment');
+    expect(pairA.rationaleShared).toContain('Preserve manual operator replay triggers');
+
+    // Repeat click deduplicates proposed pair instead of creating a second draft row
+    const pairRepeat = await service.proposeContrastPair({ actorAccountId: 'acc_ops', recipientId });
+    expect(pairRepeat.id).toBe(pairA.id);
+    const pairRows = await db.queryRows('SELECT id FROM contrast_pairs WHERE recipient_id = ?', [
+      recipientId,
+    ]);
+    expect(pairRows).toHaveLength(1);
+
+    // Still ZERO source-visible replies and ZERO pending contrast pairs prior to explicit approval
+    expect((await service.getCallbackDrafts('SCHED'))[0]?.sharedResponses).toEqual([]);
+    expect(await service.getPendingContrastPairs('acc_sched', 'SCHED')).toEqual([]);
+
+    // 3. Explicit approval with reviewer-edited examples & shareAdaptNote: true -> exactly 1 approved pair + 1 shared reply
+    const approved = await service.approveContrastPair('acc_ops', {
+      pairId: pairA.id,
+      rationaleShared: 'Block duplicate DST ticks while permitting distinct manual trigger tokens.',
+      examples: [
+        { label: 'Duplicate DST tick blocked', sequence: ['01:30', '01:30'], expected: ['01:30'] },
+        {
+          label: 'Distinct manual trigger allowed',
+          sequence: ['01:30', '01:35'],
+          expected: ['01:30', '01:35'],
+        },
+      ],
+      shareAdaptNote: true,
+    });
+    expect(approved).toEqual({
+      pairId: pairA.id,
+      status: 'receiver_approved',
+      sharedAdaptNote: true,
+    });
+
+    const sourcePending = await service.getPendingContrastPairs('acc_sched', 'SCHED');
+    expect(sourcePending).toHaveLength(1);
+    expect(sourcePending[0]?.examples[0]?.label).toBe('Duplicate DST tick blocked');
+    expect(sourcePending[0]?.examples[1]?.sequence).toEqual(['01:30', '01:35']);
+    const sourceReplies = (await service.getCallbackDrafts('SCHED'))[0]?.sharedResponses;
+    expect(sourceReplies).toHaveLength(1);
+    expect(sourceReplies?.[0]?.response).toBe('adapt');
+    expect(sourceReplies?.[0]?.text).toContain('Preserve manual operator replay triggers');
+  });
+
+  it('P0-3: explains skipped exposure comparison when external AI is disabled and clears stale availability warning after successful reassessment', async () => {
+    handle = await createTestDb();
+    const { db } = handle;
+    await db.execute(
+      `INSERT INTO areas (id, project_id, name, paths, created_by, created_at) VALUES
+       ('01AREA_EXP_SRC_00000000001', 'BILL', 'billing-retry', '["ledger.py"]', 'acc_src', CURRENT_TIMESTAMP),
+       ('01AREA_EXP_DST_00000000002', 'REF', 'billing-retry', '["ledger.py"]', 'acc_dst', CURRENT_TIMESTAMP)`,
+    );
+    await db.execute(
+      `INSERT INTO close_calls
+       (id, project_id, issue_id, area_id, fault_vector_id, consequence, impact_class, save_layer_id,
+        path, status, origin, occurred_at, confirmed_at, created_at, updated_at, is_demo)
+       VALUES
+       ('01CC_EXP_SKIP_000000000001', 'BILL', '50505', '01AREA_EXP_SRC_00000000001', ?,
+        'Duplicate capture on retry', 'money', ?,
+        '[]', 'confirmed', 'explicit', '2026-12-10 10:00:00.000', '2026-12-10 10:05:00.000',
+        '2026-12-10 10:00:00.000', '2026-12-10 10:05:00.000', FALSE)`,
+      [DEFAULT_FV_IDS['retry_idempotency']!, DEFAULT_LAYER_IDS['human_review']!],
+    );
+
+    const enqueued: unknown[] = [];
+    let allowLlm = false;
+    const service = createCallbackService({
+      db,
+      llm: {
+        callJson: async () => {
+          if (!allowLlm) {
+            return {
+              ok: false,
+              budgetExhausted: false,
+              reason: 'External Gemini API is disabled (rules-only mode)',
+            };
+          }
+          return {
+            ok: true,
+            budgetExhausted: false,
+            model: 'gemini-3.5-flash',
+            inputTokens: 10,
+            outputTokens: 10,
+            data: {
+              fit: {
+                verdict: 'fits',
+                explanation: 'Per-operation dedupe fits documented split shipment policy.',
+                citations: [
+                  {
+                    sourceRef: 'confluence:page:777',
+                    quote: 'allows a separate authorized capture per shipment',
+                  },
+                ],
+                openQuestion: null,
+              },
+            } as never,
+          };
+        },
+      },
+      permissions: {
+        canBrowseProject: async () => true,
+        canEditIssue: async () => true,
+        canCreateIssue: async () => true,
+        canCreateJiraComponent: async () => true,
+        isProjectLead: async () => true,
+        isJiraAdmin: async () => true,
+        visibleTo: async (_v, refs) => Object.fromEntries(refs.map((r) => [r, true])),
+        isViewerInTeam: async () => true,
+        getTeamMemberAccountIds: async () => ['acc_src', 'acc_dst'],
+      },
+      jobs: {
+        enqueue: async (_q, body) => {
+          enqueued.push(body);
+        },
+        createJob: async () => ({ jobId: '01JOB_EXP_SKIP', channel: 'cc-job-skip', realtimeToken: 'tok' }),
+        updateJob: async () => undefined,
+      },
+      productApi: {
+        getJiraIssueAsApp: async () => null,
+        getJiraCommentAsApp: async () => null,
+        getConfluenceCommentAsApp: async () => null,
+        getUserDisplayName: async () => 'Lead',
+        createWorkItemAsUser: async () => null,
+        createJiraComponentAsUser: async () => null,
+        addJiraCommentAsUser: async () => null,
+        addGenericNoticeCommentAsApp: async () => null,
+        listProjectVersionsAsApp: async () => [],
+        searchJiraIssuesAsApp: async () => [],
+        searchJiraIssuesAsUser: async () => [],
+        searchConfluencePagesAsUser: async () => [
+          {
+            id: '777',
+            title: 'Split Shipments Policy',
+            version: 1,
+            updatedAt: '2026-12-01T00:00:00.000Z',
+            bodyText: 'Our policy allows a separate authorized capture per shipment.',
+          },
+        ],
+        createConfluenceDraftAsApp: async () => null,
+      },
+      fetchSource: async (ref) => ({
+        sourceRef: ref,
+        title: 'Split Shipments Policy',
+        version: 1,
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        bodyText: 'Our policy allows a separate authorized capture per shipment.',
+      }),
+      graphTransport: { execute: async () => ({ status: 200, body: { data: {} } }) },
+    });
+
+    const drafted = await service.draftCallbackForCloseCall({
+      viewerAccountId: 'acc_src',
+      closeCallId: '01CC_EXP_SKIP_000000000001',
+      sourceProjectId: 'BILL',
+      sourceIssueId: '50505',
+      areaId: '01AREA_EXP_SRC_00000000001',
+      faultVectorId: DEFAULT_FV_IDS['retry_idempotency']!,
+      lesson: 'Deduplicate retries safely',
+      proposedFix: 'Allow one charge per order',
+    });
+    await service.approveCallback('acc_src', {
+      callbackId: drafted.callbackId!,
+      lesson: 'Deduplicate retries safely',
+      proposedFix: 'Allow one charge per order',
+    });
+    const recId = (await service.getCallbackInbox('acc_dst', 'REF')).callbacks[0]!.recipientId!;
+
+    // 1. Initial check with external AI disabled -> explains clearly why skipped + offers manual review
+    const started = await service.startExposureCheck('acc_dst', { recipientId: recId });
+    await service.runExposureCheckConsumer(enqueued[0] as never);
+    const skipped = await service.getExposureCheck('acc_dst', started.checkId);
+    expect(skipped?.fit?.verdict).toBe('unknown');
+    expect(skipped?.fit?.explanation).toContain('rules-only mode');
+    expect(skipped?.gaps.some((g) => /Automated comparison skipped/i.test(g))).toBe(true);
+
+    // 2. Subsequent successful reassessment clears the stale AI-availability warning from gaps!
+    allowLlm = true;
+    await service.reassessFix('acc_dst', {
+      recipientId: recId,
+      proposedFix: 'Deduplicate per distinct capture operation',
+    });
+    await service.runExposureCheckConsumer(enqueued[1] as never);
+    const cleared = await service.getExposureCheck('acc_dst', started.checkId);
+    expect(cleared?.fit?.verdict).toBe('fits');
+    expect(cleared?.gaps.some((g) => /Automated comparison skipped/i.test(g))).toBe(false);
+  });
 });

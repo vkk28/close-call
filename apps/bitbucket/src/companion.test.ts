@@ -123,16 +123,22 @@ describe('Bitbucket report integrity', () => {
     fakes.send.mockResolvedValue(response({ tests: [{ identifier: 'class::watched' }] }));
   });
 
-  it('reads all steps and test pages and forwards only watched test identifiers', async () => {
+  it('reads all steps and test pages, forwards only watched test identifiers, and preserves ordinary build state and unwatched failure counts', async () => {
     fakes.asApp.mockResolvedValueOnce(response({ values: [{ uuid: 'step1' }], next: '?page=2' }))
       .mockResolvedValueOnce(response({ values: [{ uuid: 'step2' }] }))
       .mockResolvedValueOnce(response({ values: [] }))
-      .mockResolvedValueOnce(response({ values: [{ name: 'other', status: 'SKIPPED' }], next: '?page=2' }))
+      .mockResolvedValueOnce(response({ values: [{ name: 'other', status: 'FAILED' }], next: '?page=2' }))
       .mockResolvedValueOnce(response({ values: [{ name: 'watched', class_name: 'class', result: 'PASSED' }] }));
-    await onBuildStatus(event);
+    await onBuildStatus({ ...event, buildStatus: { ...event.buildStatus, state: 'FAILED' } });
     expect(sent().at(-1)).toMatchObject({
       type: 'report.test_report',
-      payload: { repo: 'ws/repo', totalCases: 2, cases: [{ id: 'class::watched', status: 'passed' }] },
+      payload: {
+        repo: 'ws/repo',
+        totalCases: 2,
+        cases: [{ id: 'class::watched', status: 'passed' }],
+        unwatchedFailureCount: 1,
+        buildState: 'FAILED',
+      },
     });
   });
 

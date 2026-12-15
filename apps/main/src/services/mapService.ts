@@ -36,7 +36,7 @@ import {
   type TimelineRawEvent,
 } from '@close-call/core';
 import { nowUtcSql, parseJsonCol, toIsoUtc, type DbClient } from '../platform/db';
-import { getTodayLlmUsage } from '../platform/llm';
+import { getTodayLlmUsage, isLlmConfigured } from '../platform/llm';
 import type { PermissionGate } from '../platform/permissions';
 import { recordAudit } from '../platform/audit';
 import {
@@ -317,7 +317,7 @@ export function createMapService(deps: MapServiceDeps) {
       restrictedCount,
       viewerInTeam,
       graphUnavailable,
-      budgetExhausted: usage.small.calls >= settings.llmDailyCallsSmall,
+      budgetExhausted: isLlmConfigured() && usage.small.calls >= settings.llmDailyCallsSmall,
       includeMinor: input.includeMinor ?? false,
     });
 
@@ -1035,8 +1035,9 @@ export function createMapService(deps: MapServiceDeps) {
       areas,
       accounts,
       llmBudgetExhausted:
-        usage.small.calls >= values.llmDailyCallsSmall ||
-        usage.large.calls >= values.llmDailyCallsLarge,
+        isLlmConfigured() &&
+        (usage.small.calls >= values.llmDailyCallsSmall ||
+          usage.large.calls >= values.llmDailyCallsLarge),
     };
   }
 

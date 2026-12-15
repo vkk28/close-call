@@ -23,14 +23,38 @@ export interface InvestigationProps {
 
 const VALID_JIRA_KEY = /^[A-Z][A-Z0-9_]*-[1-9]\d*$/;
 
-function isPaymentsCase(hole: HoleDetail): boolean {
-  const hay = `${hole.areaName ?? ''} ${hole.faultVectorName ?? ''} ${hole.consequence}`.toLowerCase();
-  return hay.includes('payment') || hay.includes('retry') || hay.includes('capture');
+function isInventoryCase(hole: HoleDetail): boolean {
+  const area = (hole.areaName ?? '').toLowerCase();
+  const hay = `${area} ${hole.faultVectorName ?? ''} ${hole.consequence}`.toLowerCase();
+  return (
+    /\b(inventory|stock|warehouse|reservation)\b/.test(area) ||
+    (/\b(inventory|stock|warehouse|reservation)\b/.test(hay) &&
+      !/\b(payment|payments|billing|charge|capture|invoice|payout)\b/.test(area))
+  );
 }
 
-function isInventoryCase(hole: HoleDetail): boolean {
-  const hay = `${hole.areaName ?? ''} ${hole.faultVectorName ?? ''} ${hole.consequence}`.toLowerCase();
-  return hay.includes('inventory') || hay.includes('stock') || hay.includes('reservation');
+function isPaymentsCase(hole: HoleDetail): boolean {
+  if (isInventoryCase(hole)) return false;
+  const area = (hole.areaName ?? '').toLowerCase();
+  const consequence = hole.consequence.toLowerCase();
+  return (
+    /\b(payment|payments|billing|charge|capture|invoice|payout)\b/.test(area) ||
+    /\b(duplicate\s+payment|duplicate\s+charge|double\s+charge|payment\s+capture|charged\s+twice)\b/.test(
+      consequence,
+    )
+  );
+}
+
+function supportsShipmentLedger(hole: HoleDetail): boolean {
+  if (!isPaymentsCase(hole)) return false;
+  const combined = [
+    hole.consequence,
+    ...(hole.challenge?.examples.map(
+      (e) => `${e.label} ${e.sequence.join(' ')} ${e.expected.join(' ')}`,
+    ) ?? []),
+    ...hole.safeguards.map((s) => s.reason ?? ''),
+  ].join(' ');
+  return /\$60|\$30/i.test(combined) && /\bshipment\b/i.test(combined);
 }
 
 export function formatOrdinaryBuild(normalBuildPassed: boolean | null): {
@@ -70,10 +94,10 @@ export function formatBroadFixOutcome(
   return { label: 'Not checked', tone: 'cc-lozenge' };
 }
 
-export function repairAdviceForMechanism(mechanism: LossMechanism, payments: boolean): string {
+export function repairAdviceForMechanism(mechanism: LossMechanism, supportsLedger: boolean): string {
   switch (mechanism) {
     case 'assertion_weakened':
-      return payments
+      return supportsLedger
         ? 'All expected tests still ran and passed, so restoring test discovery will not fix this. Tighten the assertion to verify distinct capture entries (A, B) instead of checking only the $60 total.'
         : 'All expected tests still ran and passed, so restoring test discovery will not fix this. Tighten the safeguard assertion so it checks the actual failure condition rather than an aggregate summary.';
     case 'discovery_gap':
@@ -119,6 +143,7 @@ export function ProtectionLossInvestigationView({
   }, [hole.id, section]);
 
   const payments = isPaymentsCase(hole);
+  const shipmentLedgerSupported = supportsShipmentLedger(hole);
   const inventory = isInventoryCase(hole);
 
   // Reconcile hole ID and challenge revision strictly before showing any investigation result.
@@ -131,6 +156,8 @@ export function ProtectionLossInvestigationView({
   );
 
   const revisions: RevisionReplayPoint[] = matchedInvestigation?.revisions ?? [];
+  const priorRevisionRevisions: RevisionReplayPoint[] =
+    matchedInvestigation?.priorRevisionRevisions ?? [];
   const normalRevisions = useMemo(
     () => revisions.filter((r) => r.path === 'normal'),
     [revisions],
@@ -200,10 +227,27 @@ export function ProtectionLossInvestigationView({
         afterRepairBuild: null,
         matchingDirectRun: latest
           ? (directRevisions.find((d) => d.commitSha === latest.commitSha) ?? null)
-          : null,
+          : (directRevisions.at(-1) ?? null),
         activeMechanism: mech,
       };
     }, [normalRevisions, directRevisions, matchedInvestigation?.mechanism]);
+
+  const latestNormalBuild = normalRevisions.at(-1) ?? null;
+  const latestEvaluatedNormal = useMemo(
+    () =>
+      [...normalRevisions]
+        .reverse()
+        .find((r) => r.challengeResult === 'pass' || r.challengeResult === 'miss') ?? null,
+    [normalRevisions],
+  );
+  const hasActiveSafeguardLoss = hole.safeguards.some((s) => s.status === 'protection_lost');
+  const isLatestAlreadyRestored = Boolean(
+    afterRepairBuild && afterRepairBuild.challengeResult === 'pass',
+  );
+  const hasActionableCurrentLoss = Boolean(
+    hasActiveSafeguardLoss ||
+      (!revisionMismatch && latestEvaluatedNormal?.challengeResult === 'miss'),
+  );
 
   const effectiveRepairRef =
     createdKey ?? linkedRepairKey ?? matchedInvestigation?.repairArtifactRef ?? hole.artifactRef;
@@ -238,16 +282,31 @@ export function ProtectionLossInvestigationView({
     }
   };
 
-  // Unverified / no-replay state: never inherit another case's replay or restoration.
+  // Unverified / no-replay state for current revision: never inherit another case's or older revision's result.
   if (revisions.length === 0) {
     const hasSafeguard = hole.safeguards.length > 0 || Boolean(hole.patchedAt);
     const areaSubject = inventory ? 'Inventory' : hole.areaName ?? hole.faultVectorName ?? 'This area';
+    const currentRevLabel = hole.challenge ? `revision ${hole.challenge.revision}` : null;
     return (
       <section className="cc-panel" aria-label="Protection evidence">
+        <div className="cc-row" style={{ marginBottom: 6 }}>
+          <span
+            className={
+              hasActiveSafeguardLoss ? 'cc-lozenge cc-lozenge-danger' : 'cc-lozenge'
+            }
+          >
+            {hasActiveSafeguardLoss ? 'Protection lost' : 'Unverified'}
+          </span>
+          {currentRevLabel ? (
+            <span className="cc-muted">Active challenge {currentRevLabel}</span>
+          ) : null}
+        </div>
         <h3 className="cc-section-title" style={{ marginBottom: 4 }}>
-          {hasSafeguard
-            ? `${areaSubject} has a test, but no replay has verified it yet.`
-            : `No replay has verified ${areaSubject} yet.`}
+          {currentRevLabel
+            ? `No replay has verified ${areaSubject} on challenge ${currentRevLabel} yet.`
+            : hasSafeguard
+              ? `${areaSubject} has a test, but no replay has verified it yet.`
+              : `No replay has verified ${areaSubject} yet.`}
         </h3>
         <p className="cc-muted" style={{ marginTop: 0 }}>
           {hole.challenge?.status === 'active'
@@ -282,6 +341,29 @@ export function ProtectionLossInvestigationView({
             (inert in read-only example).
           </p>
         ) : null}
+        {priorRevisionRevisions.length > 0 ? (
+          <details className="cc-disclosure" style={{ marginTop: 10 }}>
+            <summary>
+              Older challenge revision history ({priorRevisionRevisions.length}{' '}
+              {priorRevisionRevisions.length === 1 ? 'run' : 'runs'} from earlier revision)
+            </summary>
+            <div className="cc-disclosure-body">
+              <p className="cc-muted" style={{ marginTop: 0 }}>
+                Separated from active challenge revision {hole.challenge?.revision ?? ''}. Earlier
+                revisions never verify the current challenge.
+              </p>
+              {priorRevisionRevisions.map((rev) => (
+                <div key={rev.id} className="cc-row" style={{ marginBottom: 4 }}>
+                  <span className="cc-lozenge">r{rev.challengeRevision ?? '?'}</span>
+                  <span className="cc-lozenge">{rev.path}</span>
+                  <span className="cc-lozenge">{rev.challengeResult}</span>
+                  <code>{rev.commitSha}</code>
+                  <span className="cc-muted">{rev.recordedAt.slice(0, 10)}</span>
+                </div>
+              ))}
+            </div>
+          </details>
+        ) : null}
         {linkFailed ? (
           <p role="alert" className="cc-muted">
             Could not open the work item. Check Jira project permissions.
@@ -293,11 +375,62 @@ export function ProtectionLossInvestigationView({
 
   // Headline & concise plain-language summary tailored to the actual diagnosis & domain.
   const isLost = selectedBuild?.challengeResult === 'miss';
+  const isPending = !isLost && selectedBuild?.challengeResult === 'unevaluated';
+  const isDiagnosticOnly = !selectedBuild && directRevisions.length > 0;
+  const isCurrentProtected = Boolean(
+    !revisionMismatch &&
+      !hasActiveSafeguardLoss &&
+      selectedBuild?.challengeResult === 'pass' &&
+      latestNormalBuild?.challengeResult === 'pass',
+  );
   const expectedCount = selectedBuild?.expectedTests.length ?? 0;
   const selectedCount = selectedBuild?.testsSelected.length ?? 0;
-  const earlierSelectedCount = earlierBuild?.testsSelected.length ?? 0;
   const bothNormalBuildsPassed =
     earlierBuild?.normalBuildPassed === true && selectedBuild?.normalBuildPassed === true;
+  const earlierOrdinaryCount = earlierBuild?.ordinaryTotalCases ?? null;
+  const selectedOrdinaryCount = selectedBuild?.ordinaryTotalCases ?? null;
+
+  let badgeLabel = 'Unverified';
+  let badgeTone = 'cc-lozenge';
+  if (isLost || hasActiveSafeguardLoss) {
+    badgeLabel = 'Protection lost';
+    badgeTone = 'cc-lozenge cc-lozenge-danger';
+  } else if (isCurrentProtected) {
+    badgeLabel = 'Protected';
+    badgeTone = 'cc-lozenge cc-lozenge-success';
+  } else if (selectedBuild?.challengeResult === 'inconclusive') {
+    badgeLabel = 'Inconclusive';
+    badgeTone = 'cc-lozenge cc-lozenge-warning';
+  } else if (isPending) {
+    badgeLabel = 'Pending replay';
+    badgeTone = 'cc-lozenge';
+  } else if (isDiagnosticOnly) {
+    badgeLabel = 'Diagnostic only';
+    badgeTone = 'cc-lozenge';
+  }
+
+  let todayStatusBadge: { label: string; tone: string } | null = null;
+  if (isLost && isLatestAlreadyRestored && !hasActiveSafeguardLoss) {
+    todayStatusBadge = {
+      label: 'Today: Restored (Demonstrated)',
+      tone: 'cc-lozenge cc-lozenge-success',
+    };
+  } else if (isLost && latestNormalBuild?.challengeResult === 'unevaluated') {
+    todayStatusBadge = {
+      label: 'Today: Protection lost (recheck queued)',
+      tone: 'cc-lozenge cc-lozenge-danger',
+    };
+  } else if (isLost && latestNormalBuild?.challengeResult === 'inconclusive') {
+    todayStatusBadge = {
+      label: 'Today: Protection lost (latest recheck inconclusive)',
+      tone: 'cc-lozenge cc-lozenge-danger',
+    };
+  } else if (isLost && !isLatestAlreadyRestored) {
+    todayStatusBadge = {
+      label: 'Today: Protection lost',
+      tone: 'cc-lozenge cc-lozenge-danger',
+    };
+  }
 
   let decisionHeadline = matchedInvestigation?.headline ?? 'Protection summary';
   let decisionLead = matchedInvestigation?.narrative ?? '';
@@ -306,10 +439,19 @@ export function ProtectionLossInvestigationView({
     decisionHeadline = payments
       ? 'Protection lost · A duplicate charge passed the tests'
       : 'Protection lost · The defect slipped past passing tests';
-    if (bothNormalBuildsPassed && expectedCount > 0 && selectedCount === earlierSelectedCount) {
-      decisionLead = payments
-        ? `Both builds passed all ${selectedCount} tests. The newer check only compared the total.`
-        : `Both builds passed all ${selectedCount} tests. The newer assertion no longer caught the original defect.`;
+    if (
+      bothNormalBuildsPassed &&
+      earlierOrdinaryCount &&
+      selectedOrdinaryCount &&
+      earlierOrdinaryCount === selectedOrdinaryCount
+    ) {
+      decisionLead = shipmentLedgerSupported
+        ? `Both builds passed all ${selectedOrdinaryCount} tests. The newer check only compared the total.`
+        : `Both builds passed all ${selectedOrdinaryCount} tests. The newer assertion no longer caught the original defect.`;
+    } else if (bothNormalBuildsPassed) {
+      decisionLead = shipmentLedgerSupported
+        ? 'Both ordinary builds passed. The newer check only compared the total.'
+        : 'Both ordinary builds passed. The newer assertion no longer caught the original defect.';
     } else if (selectedBuild?.normalBuildPassed === null) {
       decisionLead = `All ${selectedCount} expected tests ran during replay, yet the original defect slipped through. Ordinary build status is unknown for this commit.`;
     } else {
@@ -323,7 +465,15 @@ export function ProtectionLossInvestigationView({
   } else if (selectedBuild?.challengeResult === 'inconclusive') {
     decisionHeadline = 'Inconclusive · Replay could not confirm protection';
     decisionLead = selectedBuild.explanation;
-  } else if (selectedBuild?.challengeResult === 'pass') {
+  } else if (isPending) {
+    decisionHeadline = 'Pending · Normal-build replay is queued';
+    decisionLead =
+      'No replay test results have arrived yet. Protection is not confirmed until the normal build rejects both defective variants.';
+  } else if (isDiagnosticOnly) {
+    decisionHeadline = 'Diagnostic only · Direct file run does not confirm normal-build protection';
+    decisionLead =
+      'Only a direct file run has been recorded so far. Run the normal repository replay pipeline to verify whether the ordinary build discovers and enforces this safeguard.';
+  } else if (isCurrentProtected) {
     decisionHeadline = 'Protected · Latest normal-build replay caught both bad variants';
     decisionLead =
       'The normal build rejected both the original defect and the over-broad fix while passing the corrected implementation. Replays establish Demonstrated evidence and do not grant Observed credit.';
@@ -331,9 +481,11 @@ export function ProtectionLossInvestigationView({
 
   const renderOrdinaryBuildText = (rev: RevisionReplayPoint | null) => {
     if (!rev) return 'No earlier build';
-    const count = rev.testsSelected.length;
     if (rev.normalBuildPassed === true) {
-      return count > 0 ? `${count} of ${count} passed` : 'Passed';
+      if (typeof rev.ordinaryTotalCases === 'number' && rev.ordinaryTotalCases > 0) {
+        return `${rev.ordinaryTotalCases} of ${rev.ordinaryTotalCases} passed`;
+      }
+      return 'Passed';
     }
     if (rev.normalBuildPassed === false) return 'Failed';
     return 'Ordinary build unknown';
@@ -350,17 +502,16 @@ export function ProtectionLossInvestigationView({
     return 'Not checked';
   };
 
-  const advice = repairAdviceForMechanism(activeMechanism, payments);
+  const advice = repairAdviceForMechanism(activeMechanism, shipmentLedgerSupported);
+  const displayRun = selectedBuild ?? matchingDirectRun;
   const provenanceLabel =
-    selectedBuild?.provenance === 'ci_confirmed'
+    displayRun?.provenance === 'ci_confirmed'
       ? 'CI-confirmed'
-      : selectedBuild?.provenance === 'recorded'
+      : displayRun?.provenance === 'recorded'
         ? 'Recorded run'
-        : selectedBuild?.provenance === 'attested'
+        : displayRun?.provenance === 'attested'
           ? 'Attested'
-          : (selectedBuild?.provenance ?? 'Recorded');
-
-  const isLatestAlreadyRestored = Boolean(afterRepairBuild && afterRepairBuild.challengeResult === 'pass');
+          : (displayRun?.provenance ?? 'Recorded');
 
   return (
     <section className="cc-decision-section" aria-label="Protection comparison decision">
@@ -375,26 +526,20 @@ export function ProtectionLossInvestigationView({
       {/* Primary decision header */}
       <div className="cc-panel cc-decision-card">
         <div className="cc-row" style={{ marginBottom: 6 }}>
-          <span
-            className={
-              isLost
-                ? 'cc-lozenge cc-lozenge-danger'
-                : selectedBuild?.challengeResult === 'inconclusive'
-                  ? 'cc-lozenge cc-lozenge-warning'
-                  : 'cc-lozenge cc-lozenge-success'
-            }
-          >
-            {isLost
-              ? 'Protection lost'
-              : selectedBuild?.challengeResult === 'inconclusive'
-                ? 'Inconclusive'
-                : 'Protected'}
-          </span>
+          <span className={badgeTone}>{badgeLabel}</span>
+          {todayStatusBadge ? (
+            <span className={todayStatusBadge.tone}>{todayStatusBadge.label}</span>
+          ) : null}
           <span className="cc-lozenge">{provenanceLabel}</span>
           {selectedBuild ? (
             <span className="cc-muted">
               At the selected build · {selectedBuild.recordedAt.slice(0, 10)} ·{' '}
               <code>{selectedBuild.commitSha}</code>
+            </span>
+          ) : matchingDirectRun ? (
+            <span className="cc-muted">
+              Diagnostic direct run · {matchingDirectRun.recordedAt.slice(0, 10)} ·{' '}
+              <code>{matchingDirectRun.commitSha}</code>
             </span>
           ) : null}
         </div>
@@ -457,8 +602,8 @@ export function ProtectionLossInvestigationView({
           </div>
         ) : null}
 
-        {/* Concrete $60 ledger comparison for Payments weakened-assertion case */}
-        {payments && isLost && activeMechanism === 'assertion_weakened' ? (
+        {/* Concrete $60 ledger comparison ONLY when the case itself supports $60/shipment evidence */}
+        {shipmentLedgerSupported && isLost && activeMechanism === 'assertion_weakened' ? (
           <div className="cc-ledger-compare" role="region" aria-label="Expected versus replayed ledger">
             <div className="cc-ledger-row">
               <span className="cc-ledger-tag">Expected</span>
@@ -506,7 +651,7 @@ export function ProtectionLossInvestigationView({
             >
               {showAfterRepair ? 'Hide recorded repair' : 'View recorded repair'}
             </button>
-          ) : !readOnlySample && !hole.isDemo ? (
+          ) : !readOnlySample && !hole.isDemo && hasActionableCurrentLoss ? (
             <button
               type="button"
               className="cc-btn cc-btn-primary"
@@ -515,7 +660,7 @@ export function ProtectionLossInvestigationView({
             >
               Create repair issue
             </button>
-          ) : (
+          ) : readOnlySample || hole.isDemo ? (
             <button
               type="button"
               className="cc-btn cc-btn-primary"
@@ -524,7 +669,7 @@ export function ProtectionLossInvestigationView({
             >
               Review repair steps
             </button>
-          )}
+          ) : null}
 
           {payments && onOpenRefundsException ? (
             <button type="button" className="cc-btn" onClick={onOpenRefundsException}>
@@ -766,18 +911,30 @@ export function ProtectionLossInvestigationView({
                       <td>
                         <span
                           className={
-                            rev.challengeResult === 'pass'
-                              ? 'cc-lozenge cc-lozenge-success'
-                              : rev.challengeResult === 'miss'
-                                ? 'cc-lozenge cc-lozenge-danger'
-                                : 'cc-lozenge cc-lozenge-warning'
+                            rev.path === 'direct' || rev.challengeResult === 'unevaluated'
+                              ? 'cc-lozenge'
+                              : rev.challengeResult === 'pass'
+                                ? 'cc-lozenge cc-lozenge-success'
+                                : rev.challengeResult === 'miss'
+                                  ? 'cc-lozenge cc-lozenge-danger'
+                                  : 'cc-lozenge cc-lozenge-warning'
                           }
                         >
-                          {rev.challengeResult === 'pass'
-                            ? 'Protected'
-                            : rev.challengeResult === 'miss'
-                              ? 'Protection lost'
-                              : rev.challengeResult}
+                          {rev.path === 'direct'
+                            ? rev.challengeResult === 'pass'
+                              ? 'Direct pass (diagnostic)'
+                              : rev.challengeResult === 'miss'
+                                ? 'Direct miss (diagnostic)'
+                                : rev.challengeResult === 'unevaluated'
+                                  ? 'Pending (queued)'
+                                  : 'Inconclusive'
+                            : rev.challengeResult === 'pass'
+                              ? 'Protected'
+                              : rev.challengeResult === 'miss'
+                                ? 'Protection lost'
+                                : rev.challengeResult === 'unevaluated'
+                                  ? 'Pending (queued)'
+                                  : 'Inconclusive'}
                         </span>
                         <div className="cc-muted">{rev.explanation}</div>
                       </td>
@@ -812,6 +969,30 @@ export function ProtectionLossInvestigationView({
             </ScrollTable>
           </div>
         </details>
+
+        {priorRevisionRevisions.length > 0 ? (
+          <details className="cc-disclosure" style={{ marginTop: 8 }}>
+            <summary>
+              Older challenge revision history ({priorRevisionRevisions.length}{' '}
+              {priorRevisionRevisions.length === 1 ? 'run' : 'runs'} from earlier revision)
+            </summary>
+            <div className="cc-disclosure-body">
+              <p className="cc-muted" style={{ marginTop: 0 }}>
+                Separated from active challenge revision {hole.challenge?.revision ?? ''}. Earlier
+                revisions never verify or clear the current challenge.
+              </p>
+              {priorRevisionRevisions.map((rev) => (
+                <div key={rev.id} className="cc-row" style={{ marginBottom: 4 }}>
+                  <span className="cc-lozenge">r{rev.challengeRevision ?? '?'}</span>
+                  <span className="cc-lozenge">{rev.path}</span>
+                  <span className="cc-lozenge">{rev.challengeResult}</span>
+                  <code>{rev.commitSha}</code>
+                  <span className="cc-muted">{rev.recordedAt.slice(0, 10)}</span>
+                </div>
+              ))}
+            </div>
+          </details>
+        ) : null}
       </div>
     </section>
   );

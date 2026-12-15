@@ -288,6 +288,34 @@ export function createBridgeService(deps: BridgeServiceDeps) {
             ],
           );
         }
+        if (!p.prId && (p.state === 'SUCCESSFUL' || p.state === 'FAILED')) {
+          const pipeKey = p.pipelineUuid?.trim() || '';
+          const srcRef = pipeKey
+            ? `bitbucket:build-status:${p.repo}:${p.commit}:${pipeKey}`
+            : `bitbucket:build-status:${p.repo}:${p.commit}`;
+          await db.execute(
+            `INSERT IGNORE INTO signals
+             (id, close_call_id, kind, product, source_ref, content_hash, actor_account_id, occurred_at, details, created_at)
+             VALUES (?, NULL, 'build_status', 'bitbucket', ?, ?, NULL, ?, ?, ?)`,
+            [
+              ulid(),
+              srcRef.slice(0, 255),
+              crypto
+                .createHash('sha256')
+                .update(`${p.repo}:${p.branch}:${p.commit}:${pipeKey}:${p.state}`)
+                .digest('hex'),
+              now,
+              JSON.stringify({
+                repo: p.repo,
+                branch: p.branch,
+                commit: p.commit,
+                pipelineUuid: pipeKey || null,
+                state: p.state,
+              }),
+              now,
+            ],
+          );
+        }
         return { accepted: true };
       }
 
@@ -423,6 +451,71 @@ export function createBridgeService(deps: BridgeServiceDeps) {
             JSON.stringify(present),
             JSON.stringify(missing),
             JSON.stringify(failed),
+            now,
+          ],
+        );
+
+        // Compute explicit ordinary-build status strictly from verified pipeline status or complete
+        // test data. A partial watched-only report with zero watched failures leaves ordinaryBuildPassed null.
+        const anyCaseFailed = p.cases.some((c) => c.status === 'failed' || c.status === 'error');
+        const hasUnwatchedFailure = (p.unwatchedFailureCount ?? 0) > 0;
+        const isCompleteReport = p.totalCases > 0 && p.cases.length === p.totalCases;
+        let ordinaryBuildPassed: boolean | null = null;
+        if (
+          anyCaseFailed ||
+          hasUnwatchedFailure ||
+          p.buildState === 'FAILED' ||
+          p.ordinaryBuildPassed === false
+        ) {
+          ordinaryBuildPassed = false;
+        } else if (p.buildState === 'SUCCESSFUL' || p.ordinaryBuildPassed === true) {
+          ordinaryBuildPassed = true;
+        } else {
+          // Reuse an explicit non-replay signal.build_status bound to the exact (repo, commit, pipelineUuid) if present.
+          const isReplayPipe = await db.queryOne<{ id: string }>(
+            'SELECT id FROM replays WHERE repo_ref = ? AND pipeline_uuid = ? LIMIT 1',
+            [p.repo, p.pipelineUuid],
+          );
+          if (!isReplayPipe) {
+            const matchingBuildSig = await db.queryOne<{ details: unknown }>(
+              `SELECT details FROM signals
+               WHERE kind = 'build_status' AND product = 'bitbucket' AND source_ref = ?
+               ORDER BY occurred_at DESC, id DESC LIMIT 1`,
+              [`bitbucket:build-status:${p.repo}:${p.commit}:${p.pipelineUuid}`.slice(0, 255)],
+            );
+            const sigDetails = parseJsonCol<{ state?: string }>(matchingBuildSig?.details, {});
+            if (sigDetails.state === 'FAILED') {
+              ordinaryBuildPassed = false;
+            } else if (sigDetails.state === 'SUCCESSFUL') {
+              ordinaryBuildPassed = true;
+            }
+          }
+          if (ordinaryBuildPassed === null && isCompleteReport) {
+            ordinaryBuildPassed = true;
+          }
+        }
+
+        await db.execute(
+          `INSERT IGNORE INTO signals
+           (id, close_call_id, kind, product, source_ref, content_hash, actor_account_id, occurred_at, details, created_at)
+           VALUES (?, NULL, 'ordinary_build', 'bitbucket', ?, ?, NULL, ?, ?, ?)`,
+          [
+            ulid(),
+            `bitbucket:ordinary-build:${p.repo}:${p.commit}:${p.pipelineUuid}`.slice(0, 255),
+            crypto
+              .createHash('sha256')
+              .update(`${p.repo}:${p.commit}:${p.pipelineUuid}:${String(ordinaryBuildPassed)}`)
+              .digest('hex'),
+            now,
+            JSON.stringify({
+              repo: p.repo,
+              branch: p.branch,
+              commit: p.commit,
+              pipelineUuid: p.pipelineUuid,
+              ordinaryBuildPassed,
+              totalCases: p.totalCases,
+              completeReport: isCompleteReport,
+            }),
             now,
           ],
         );
@@ -623,11 +716,18 @@ export function createBridgeService(deps: BridgeServiceDeps) {
         // must never overwrite a newer completed replay's safeguard status (such as protection_lost).
         const newerCompleted = await db.queryOne<{ id: string }>(
           `SELECT id FROM replays
-           WHERE challenge_id = ? AND repo_ref = ? AND path = 'normal'
+           WHERE challenge_id = ? AND challenge_revision = ? AND repo_ref = ? AND path = 'normal'
              AND result IN ('pass', 'miss', 'inconclusive')
              AND (created_at > ? OR (created_at = ? AND id > ?))
            LIMIT 1`,
-          [replay.challenge_id, replay.repo_ref, replay.created_at, replay.created_at, replay.id],
+          [
+            replay.challenge_id,
+            Number(replay.challenge_revision),
+            replay.repo_ref,
+            replay.created_at,
+            replay.created_at,
+            replay.id,
+          ],
         );
         if (newerCompleted) {
           await recordAudit(db, {

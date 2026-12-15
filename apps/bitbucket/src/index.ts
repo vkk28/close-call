@@ -472,6 +472,7 @@ export async function onBuildStatus(event: Record<string, unknown>) {
       }
 
       let totalCases = 0;
+      let unwatchedFailureCount = 0;
       const matchingCases: Array<{ id: string; status: 'passed' | 'failed' | 'skipped' | 'error' }> = [];
       let sawPassedCase = false;
 
@@ -483,6 +484,8 @@ export async function onBuildStatus(event: Record<string, unknown>) {
           if (c.status === 'passed') sawPassedCase = true;
           if (watchedIds.has(c.id)) {
             matchingCases.push(c);
+          } else if (c.status === 'failed' || c.status === 'error') {
+            unwatchedFailureCount += 1;
           }
         }
       }
@@ -491,6 +494,7 @@ export async function onBuildStatus(event: Record<string, unknown>) {
       // appeared from that endpoint, check each step's structured CLOSE_CALL_JUNIT_SUMMARY line.
       if (!sawPassedCase) {
         let logTotal = 0;
+        let logUnwatchedFailures = 0;
         const logMatching: Array<{ id: string; status: 'passed' | 'failed' | 'skipped' | 'error' }> = [];
         for (const step of steps) {
           const summary = await fetchStepJunitSummary(workspace, repo, resolvedPipelineUuid, step.uuid);
@@ -500,16 +504,20 @@ export async function onBuildStatus(event: Record<string, unknown>) {
           for (const id of summary.testsSelected) {
             if (watchedIds.has(id)) {
               logMatching.push({ id, status: failSet.has(id) ? 'failed' : 'passed' });
+            } else if (failSet.has(id)) {
+              logUnwatchedFailures += 1;
             }
           }
         }
         if (logTotal > 0) {
           totalCases = logTotal;
+          unwatchedFailureCount = logUnwatchedFailures;
           matchingCases.length = 0;
           matchingCases.push(...logMatching);
         }
       }
 
+      const buildState = state === 'SUCCESSFUL' || state === 'FAILED' ? state : undefined;
       console.info(
         JSON.stringify({
           event: 'close_call.onBuildStatus.test_report',
@@ -518,6 +526,8 @@ export async function onBuildStatus(event: Record<string, unknown>) {
           pipelineUuid: resolvedPipelineUuid,
           totalCases,
           matchedCount: matchingCases.length,
+          unwatchedFailureCount,
+          buildState: buildState ?? null,
         }),
       );
 
@@ -532,6 +542,8 @@ export async function onBuildStatus(event: Record<string, unknown>) {
             pipelineUuid: resolvedPipelineUuid,
             totalCases,
             cases: matchingCases,
+            unwatchedFailureCount,
+            ...(buildState ? { buildState } : {}),
           },
         },
         cfg,
@@ -797,6 +809,7 @@ export async function onDailyScheduled() {
         const steps = await fetchPipelineSteps(r.workspace, r.repo, latestMain.uuid);
         if (steps && !steps.some((s) => /^Close Call replay/i.test(s.name))) {
           let totalCases = 0;
+          let unwatchedFailureCount = 0;
           let complete = true;
           const matchingCases: Array<{
             id: string;
@@ -810,10 +823,20 @@ export async function onDailyScheduled() {
             }
             totalCases += cases.length;
             for (const c of cases) {
-              if (watchedIds.has(c.id)) matchingCases.push(c);
+              if (watchedIds.has(c.id)) {
+                matchingCases.push(c);
+              } else if (c.status === 'failed' || c.status === 'error') {
+                unwatchedFailureCount += 1;
+              }
             }
           }
           if (complete) {
+            const recoveredBuildState =
+              latestMain.resultName === 'SUCCESSFUL' ||
+              latestMain.resultName === 'FAILED' ||
+              latestMain.resultName === 'STOPPED'
+                ? latestMain.resultName
+                : undefined;
             const res = await sendBridgeMessage(
               {
                 type: 'report.test_report',
@@ -825,6 +848,8 @@ export async function onDailyScheduled() {
                   pipelineUuid: latestMain.uuid,
                   totalCases,
                   cases: matchingCases,
+                  unwatchedFailureCount,
+                  ...(recoveredBuildState ? { buildState: recoveredBuildState } : {}),
                 },
               },
               cfg,

@@ -50,11 +50,14 @@ beforeEach(async () => {
   browse.mockResolvedValue(true);
 });
 afterEach(() => handle.close());
-function service() {
+function service(opts?: { modelEnabled?: boolean }) {
   return createBackfillService({
     db: handle.db,
     productApi: createForgeProductApiClient(),
-    llm: { callJson: llm },
+    llm: {
+      isEnabled: () => Boolean(opts?.modelEnabled),
+      callJson: llm,
+    },
     jobs: createForgeJobManager(handle.db),
     permissions: {
       isViewerInTeam: browse,
@@ -147,12 +150,24 @@ describe('Jira historical scan', () => {
     expect(enqueue).not.toHaveBeenCalled();
   });
 
-  it('reports exhausted budget without requesting a page or counting any project as completed', async () => {
+  it('processes Stage 1 rules in rules-only mode at cap 0 when external AI is disabled, while preserving budget_stopped when external AI is enabled', async () => {
+    // 1. Public default: external AI disabled + cap 0 -> scans and creates Stage 1 rules-only suggestions!
     await saveScopedSettings(handle.db, 'site', { llmDailyCallsSmall: 0 }, 'admin');
-    const scan = service();
-    const { jobId } = await scan.startBackfill('admin', { projectKeys: ['BILL'] });
-    await scan.runBackfillBatch(jobId);
-    expect(await scan.getJob(jobId)).toMatchObject({
+    const rulesOnlyScan = service({ modelEnabled: false });
+    requestPage({ issues: [issue('10', 'BILL', [comment('c10')])], isLast: true });
+    const { jobId: rulesJobId } = await rulesOnlyScan.startBackfill('admin', { projectKeys: ['BILL'] });
+    await rulesOnlyScan.runBackfillBatch(rulesJobId);
+    expect(await rulesOnlyScan.getJob(rulesJobId)).toMatchObject({
+      status: 'done',
+      progress: { step: 'done', budgetStopped: false, completed: 1, suggestionsCreated: 1 },
+    });
+
+    // 2. Intentional pause / exhausted budget when external AI IS enabled -> budget_stopped without requesting a page
+    request.mockClear();
+    const enabledScan = service({ modelEnabled: true });
+    const { jobId } = await enabledScan.startBackfill('admin', { projectKeys: ['BILL'] });
+    await enabledScan.runBackfillBatch(jobId);
+    expect(await enabledScan.getJob(jobId)).toMatchObject({
       status: 'done',
       progress: { step: 'budget_stopped', budgetStopped: true, completed: 0 },
     });

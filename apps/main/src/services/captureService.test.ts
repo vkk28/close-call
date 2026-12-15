@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ConfirmCloseCallInputSchema,
   GetIssueCloseCallsResponseSchema,
@@ -184,6 +184,7 @@ describe('M1 capture, reporting, trust, permissions, and zero-source-text guaran
     const { api, createdWorkItems } = makeMockProductApi();
 
     const mockLlm: LlmRunner = {
+      isEnabled: () => true,
       callJson: async () => ({ ok: false, budgetExhausted: true, reason: 'budget 0' }),
     };
 
@@ -335,5 +336,126 @@ describe('M1 capture, reporting, trust, permissions, and zero-source-text guaran
       [res.closeCallId!],
     );
     expect(row?.impact_class).toBe('minor');
+  });
+
+  it('P0-3: runs capture, manual reporting, preview, and internal JSM comments locally with zero provider calls when external AI is disabled, and supports enabled dev preview mock', async () => {
+    const { createGeminiLlmRunner } = await import('../platform/llm');
+    handle = await createTestDb();
+    const { db } = handle;
+    const { api } = makeMockProductApi();
+
+    const fetchSpy = vi.fn();
+    const disabledLlm = createGeminiLlmRunner(db, {
+      enabled: false,
+      apiKey: 'AIza-fake-key-must-not-be-used',
+      fetchFn: fetchSpy,
+    });
+    const svc = createCaptureService({
+      db,
+      llm: disabledLlm,
+      permissions: {
+        visibleTo: async (_v, refs) => Object.fromEntries(refs.map((r) => [r, true])),
+        isViewerInTeam: async () => true,
+        canCreateJiraComponent: async () => false,
+      },
+      productApi: api,
+    });
+
+    // Rules-only capture, preview, and manual report succeed with ZERO provider calls and no false budget warning
+    const capRes = await svc.processCapturedSignal({
+      product: 'jira',
+      projectId: 'BILL',
+      issueId: '30303',
+      sourceRef: 'jira:comment:30303:c1',
+      signalKind: 'thanks',
+      origin: 'explicit',
+      rawText: 'good catch, that would have billed customers twice on retry',
+      actorAccountId: 'acc_a',
+      earlierCommenterIds: ['acc_b'],
+      occurredAt: '2026-12-10T10:00:00.000Z',
+    });
+    expect(capRes.closeCallId).toBeTruthy();
+    expect(capRes.rulesOnlyNotice).toBe(true);
+
+    const prevDisabled = await svc.previewClassification(
+      'good catch, that would have billed customers twice on retry',
+    );
+    expect(prevDisabled.wouldSuggest).toBe(true);
+    expect(prevDisabled.rulesOnly).toBe(true);
+
+    const panel = await svc.getIssueCloseCalls('acc_a', { issueId: '30303', projectId: 'BILL' });
+    expect(panel.budgetExhausted).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Even when external AI IS explicitly enabled with cap > 0, internal JSM comments stay local (0 calls)
+    await saveScopedSettings(db, 'site', { llmDailyCallsSmall: 5 }, 'acc_admin');
+    const devFetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    isCloseCall: true,
+                    consequence: 'Synthetic duplicate charge prevented',
+                    impactClass: 'money',
+                    faultVectorKey: 'retry_idempotency',
+                    caughtByLayerKey: 'human_review',
+                    shouldHaveLayerKeys: ['tests'],
+                    catcherHint: 'unknown',
+                    confidence: 0.92,
+                    reason: 'Synthetic preview classification',
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 12 },
+      }),
+    }));
+    const devLlm = createGeminiLlmRunner(db, {
+      enabled: true,
+      apiKey: 'AIza-dev-synthetic-key',
+      fetchFn: devFetch,
+      models: ['gemini-3.1-flash-lite'],
+    });
+    const devSvc = createCaptureService({
+      db,
+      llm: devLlm,
+      permissions: {
+        visibleTo: async (_v, refs) => Object.fromEntries(refs.map((r) => [r, true])),
+        isViewerInTeam: async () => true,
+        canCreateJiraComponent: async () => false,
+      },
+      productApi: api,
+    });
+
+    await devSvc.processCapturedSignal({
+      product: 'jira',
+      projectId: 'JSM',
+      issueId: '40404',
+      sourceRef: 'jira:comment:40404:internal1',
+      signalKind: 'thanks',
+      origin: 'explicit',
+      rawText: 'good catch on internal customer escalation ticket',
+      actorAccountId: 'acc_a',
+      earlierCommenterIds: ['acc_b'],
+      isInternalJsm: true,
+      occurredAt: '2026-12-10T11:00:00.000Z',
+    });
+    expect(devFetch).not.toHaveBeenCalled();
+
+    // Explicitly enabled dev preview uses mock cleanly
+    const devPreview = await devSvc.previewClassification(
+      'good catch, that would have caused a duplicate retry charge',
+    );
+    expect(devPreview.wouldSuggest).toBe(true);
+    expect(devPreview.rulesOnly).toBe(false);
+    expect(devPreview.classification?.faultVectorKey).toBe('retry_idempotency');
+    expect(devFetch).toHaveBeenCalledTimes(1);
   });
 });

@@ -991,8 +991,11 @@ export function GlobalSettingsApp() {
                 <Heading as="h4">Preview a comment or code change</Heading>
                 <Text>
                   Test how Close Call classifies a comment or short diff before relying on it in a
-                  project. Previewing may use 1 small-tier Gemini API call against your daily budget
-                  unless rules-only mode is active. No data is saved.
+                  project. Public installs run in rules-only mode inside Atlassian (zero external
+                  provider requests). When optional external Gemini screening is explicitly enabled
+                  in an eligible environment, previewing sends the pasted text transiently to Google
+                  and counts each outbound generation request (including retries or failover)
+                  against your daily small-tier cap. No Close Call record is created.
                 </Text>
                 <Label labelFor="cc-try-input">Comment or diff text</Label>
                 <TextArea
@@ -1012,7 +1015,7 @@ export function GlobalSettingsApp() {
                   >
                     Preview classification
                   </Button>
-                  <Lozenge>No data saved</Lozenge>
+                  <Lozenge>No Close Call record created</Lozenge>
                 </Inline>
                 {tryResult ? (
                   <Box padding="space.150" backgroundColor="elevation.surface.sunken">
@@ -1028,7 +1031,7 @@ export function GlobalSettingsApp() {
                               ? 'Model assessment'
                               : 'Pre-filter only'}
                         </Lozenge>
-                        <Lozenge appearance="success">No data saved</Lozenge>
+                        <Lozenge appearance="success">No Close Call record created</Lozenge>
                       </Inline>
                       {tryResult.classification ? (
                         <Stack space="space.050">
@@ -1422,7 +1425,7 @@ export function GlobalSettingsApp() {
                     />
                     <Text>
                       {validBudget
-                        ? 'Enter 0 to pause a tier. Limits count attempts, including retries.'
+                        ? 'Public installs default to 0 (rules-only inside Atlassian; zero external AI requests). Optional external Gemini API processing requires explicit environment opt-in and counts every outbound generation request, including failover and JSON repair retries. Manual reports and Stage 1 rules never require Gemini.'
                         : 'Use whole numbers from 0 to 100000 for small, and 0 to 10000 for large.'}
                     </Text>
 
