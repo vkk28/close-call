@@ -1,12 +1,26 @@
-import type { ChatResponse, Message } from '@forge/llm';
+import { fetch as forgeFetch } from '@forge/api';
 import type { z } from 'zod';
 import type { LlmTier } from '@close-call/contracts';
 import { todayDateUtc, type DbClient } from './db';
 import { getSiteSettings } from './settingsStore';
 
-async function loadForgeLlm() {
-  return import('@forge/llm');
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+
+export interface LlmMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
 }
+
+export interface LlmFetchResponse {
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+}
+
+export type LlmFetchFn = (
+  url: string,
+  init?: { method?: string; headers?: Record<string, string>; body?: string },
+) => Promise<LlmFetchResponse>;
 
 export interface LlmCallSuccess<T> {
   ok: true;
@@ -25,41 +39,194 @@ export interface LlmCallFallback {
 
 export type LlmCallResult<T> = LlmCallSuccess<T> | LlmCallFallback;
 
-const FALLBACK_MODELS: Record<LlmTier, string> = {
-  small: 'claude-haiku-4-5-20251001',
-  large: 'claude-sonnet-4-6',
+const FALLBACK_MODELS: Record<LlmTier, string[]> = {
+  small: ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'],
+  large: ['gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.1-flash-lite'],
 };
 
-const cachedModels: Partial<Record<LlmTier, string>> = {};
+const EXCLUDED_MODEL_RE =
+  /(?:tts|image|audio|live|robotics|computer-use|embedding|aqa|vision|nano|gemma|deep-research|customtools|omni)/i;
 
-function extractTextFromResponse(response: ChatResponse): string {
-  const first = response.choices?.[0];
-  if (!first) return '';
-  const { content } = first.message;
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((part) => (typeof part === 'string' ? part : typeof part?.text === 'string' ? part.text : ''))
-      .join('');
-  }
-  return '';
+const cachedModels: Partial<Record<LlmTier, string[]>> = {};
+
+export function clearGeminiModelCache(): void {
+  delete cachedModels.small;
+  delete cachedModels.large;
 }
 
-async function resolveModelForTier(tier: LlmTier): Promise<string> {
-  if (cachedModels[tier]) return cachedModels[tier]!;
+export function getGeminiApiKey(): string {
+  return (process.env['GEMINI_API_KEY'] ?? '').trim();
+}
+
+export function isLlmConfigured(): boolean {
+  return getGeminiApiKey().length > 0;
+}
+
+async function defaultGeminiFetch(
+  url: string,
+  init?: { method?: string; headers?: Record<string, string>; body?: string },
+): Promise<LlmFetchResponse> {
+  const res = await forgeFetch(url, {
+    method: init?.method ?? 'GET',
+    headers: init?.headers,
+    body: init?.body,
+  });
+  return {
+    ok: res.ok,
+    status: res.status,
+    json: () => res.json(),
+  };
+}
+
+interface GeminiListedModel {
+  name?: string;
+  supportedGenerationMethods?: string[];
+}
+
+interface GeminiListResponse {
+  models?: GeminiListedModel[];
+}
+
+interface GeminiPart {
+  text?: string;
+  thought?: boolean;
+}
+
+interface GeminiGenerateResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: GeminiPart[];
+    };
+  }>;
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+  };
+}
+
+function parseModelVersion(modelId: string): number {
+  const m = modelId.match(/^gemini-(\d+(?:\.\d+)?)/i);
+  return m?.[1] ? Number(m[1]) : 0;
+}
+
+export function rankGeminiModels(tier: LlmTier, listed: GeminiListedModel[]): string[] {
+  const candidates = listed
+    .filter(
+      (m) =>
+        Array.isArray(m.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes('generateContent'),
+    )
+    .map((m) => (m.name ?? '').replace(/^models\//, '').trim())
+    .filter((id) => {
+      if (!id.startsWith('gemini-') || !/flash/i.test(id) || EXCLUDED_MODEL_RE.test(id)) {
+        return false;
+      }
+      // Exclude deprecated 2.x models that return 404 for new free-tier keys.
+      const ver = parseModelVersion(id);
+      return ver === 0 || ver >= 3;
+    });
+
+  if (candidates.length === 0) return [];
+
+  const isLite = (id: string) => /flash-lite/i.test(id);
+  const sortPool = (pool: string[]) =>
+    [...pool].sort((a, b) => {
+      const aLatest = a.endsWith('-latest') ? 1 : 0;
+      const bLatest = b.endsWith('-latest') ? 1 : 0;
+      if (aLatest !== bLatest) return aLatest - bLatest;
+      const aStable = !/(?:preview|exp|alpha|beta)/i.test(a) ? 1 : 0;
+      const bStable = !/(?:preview|exp|alpha|beta)/i.test(b) ? 1 : 0;
+      if (bStable !== aStable) return bStable - aStable;
+      const verDiff = parseModelVersion(b) - parseModelVersion(a);
+      if (verDiff !== 0) return verDiff;
+      return a.localeCompare(b);
+    });
+
+  const liteModels = sortPool(candidates.filter((id) => isLite(id)));
+  const fullModels = sortPool(candidates.filter((id) => !isLite(id)));
+  const ordered = tier === 'small' ? [...liteModels, ...fullModels] : [...fullModels, ...liteModels];
+
+  return Array.from(new Set(ordered));
+}
+
+export function pickGeminiModel(tier: LlmTier, listed: GeminiListedModel[]): string | null {
+  return rankGeminiModels(tier, listed)[0] ?? null;
+}
+
+async function resolveModelsForTier(
+  tier: LlmTier,
+  apiKey: string,
+  fetchFn: LlmFetchFn,
+): Promise<string[]> {
+  const envOverride = (
+    tier === 'small' ? process.env['GEMINI_MODEL_SMALL'] : process.env['GEMINI_MODEL_LARGE']
+  )?.trim();
+  if (envOverride) return [envOverride];
+  if (cachedModels[tier] && cachedModels[tier]!.length > 0) return cachedModels[tier]!;
+
   try {
-    const { list } = await loadForgeLlm();
-    const listed = await list();
-    const desiredClass = tier === 'small' ? 'haiku' : 'sonnet';
-    const active = listed.models.find((m) => m.status === 'active' && m.class === desiredClass);
-    if (active?.model) {
-      cachedModels[tier] = active.model;
-      return active.model;
+    const res = await fetchFn(`${GEMINI_API_BASE}/models?pageSize=100`, {
+      method: 'GET',
+      headers: { 'x-goog-api-key': apiKey },
+    });
+    if (res.ok) {
+      const payload = (await res.json()) as GeminiListResponse;
+      const ranked = rankGeminiModels(tier, payload.models ?? []);
+      if (ranked.length > 0) {
+        cachedModels[tier] = ranked;
+        return ranked;
+      }
     }
   } catch {
-    // Fall back to known active Claude model IDs
+    // Fall back to known active Gemini Flash models
   }
+
   return FALLBACK_MODELS[tier];
+}
+
+function pinHealthyModel(tier: LlmTier, model: string, candidates: string[]): void {
+  cachedModels[tier] = [model, ...candidates.filter((m) => m !== model)];
+}
+
+function buildGeminiPayload(messages: LlmMessage[], maxTokens: number): Record<string, unknown> {
+  const systemParts: string[] = [];
+  const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+
+  for (const msg of messages) {
+    if (msg.role === 'system') {
+      systemParts.push(msg.content);
+    } else {
+      contents.push({
+        role: msg.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: msg.content }],
+      });
+    }
+  }
+
+  if (contents.length === 0) {
+    contents.push({ role: 'user', parts: [{ text: 'Respond with valid JSON.' }] });
+  }
+
+  return {
+    ...(systemParts.length > 0
+      ? { systemInstruction: { parts: [{ text: systemParts.join('\n\n') }] } }
+      : {}),
+    contents,
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: Math.max(maxTokens, 2048),
+      responseMimeType: 'application/json',
+    },
+  };
+}
+
+function extractTextFromGeminiResponse(response: GeminiGenerateResponse): string {
+  const parts = response.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((part) => !part?.thought && typeof part?.text === 'string')
+    .map((part) => part.text ?? '')
+    .join('');
 }
 
 export async function getTodayLlmUsage(
@@ -89,7 +256,7 @@ export async function getTodayLlmUsage(
   return usage;
 }
 
-// Each invocation (including a repair or a timeout) must win an atomic slot before chat.
+// Each invocation (including a repair or a timeout) must win an atomic slot before calling Gemini.
 // A separate zero-row insert keeps the conditional UPDATE portable across TiDB and SQLite.
 async function reserveCall(db: DbClient, tier: LlmTier, cap: number): Promise<string | null> {
   if (cap <= 0) return null;
@@ -106,6 +273,12 @@ async function reserveCall(db: DbClient, tier: LlmTier, cap: number): Promise<st
 }
 
 class LlmTimeout extends Error {}
+
+class LlmHttpError extends Error {
+  constructor(public readonly status: number) {
+    super(`HTTP ${status}`);
+  }
+}
 
 async function beforeDeadline<T>(deadline: number, run: () => Promise<T>): Promise<T> {
   const remaining = deadline - Date.now();
@@ -136,14 +309,21 @@ function tryParseJsonWithSchema<T>(raw: string, schema: z.ZodType<T>): T | null 
 export interface LlmRunner {
   callJson<T>(params: {
     tier: LlmTier;
-    messages: Message[];
+    messages: LlmMessage[];
     schema: z.ZodType<T>;
     timeoutMs?: number;
     maxTokens?: number;
   }): Promise<LlmCallResult<T>>;
 }
 
-export function createForgeLlmRunner(db: DbClient): LlmRunner {
+export interface GeminiRunnerOptions {
+  apiKey?: string;
+  fetchFn?: LlmFetchFn;
+}
+
+export function createGeminiLlmRunner(db: DbClient, options: GeminiRunnerOptions = {}): LlmRunner {
+  const fetchFn = options.fetchFn ?? defaultGeminiFetch;
+
   return {
     async callJson<T>({
       tier,
@@ -153,11 +333,20 @@ export function createForgeLlmRunner(db: DbClient): LlmRunner {
       maxTokens = 1024,
     }: {
       tier: LlmTier;
-      messages: Message[];
+      messages: LlmMessage[];
       schema: z.ZodType<T>;
       timeoutMs?: number;
       maxTokens?: number;
     }): Promise<LlmCallResult<T>> {
+      const apiKey = (options.apiKey ?? getGeminiApiKey()).trim();
+      if (!apiKey) {
+        return {
+          ok: false,
+          budgetExhausted: false,
+          reason: 'Gemini API key not configured',
+        };
+      }
+
       const deadline = Date.now() + timeoutMs;
       try {
         const settings = await getSiteSettings(db);
@@ -175,14 +364,49 @@ export function createForgeLlmRunner(db: DbClient): LlmRunner {
             };
           }
 
-          // Discovery and both requests share the caller's deadline.
-          const model = await beforeDeadline(deadline, () => resolveModelForTier(tier));
-          const { chat } = await beforeDeadline(deadline, loadForgeLlm);
-          const response = await beforeDeadline(deadline, () =>
-            chat({ model, messages: request, temperature: 0, max_completion_tokens: maxTokens }),
+          // Discovery and all failover attempts share the caller's deadline.
+          const candidates = await beforeDeadline(deadline, () =>
+            resolveModelsForTier(tier, apiKey, fetchFn),
           );
-          const inTok = response.usage?.input_tokens ?? 0;
-          const outTok = response.usage?.output_tokens ?? 0;
+          const body = JSON.stringify(buildGeminiPayload(request, maxTokens));
+          let chosenModel = candidates[0] ?? FALLBACK_MODELS[tier][0]!;
+          let response: GeminiGenerateResponse | null = null;
+          let lastHttpStatus: number | null = null;
+
+          for (const model of candidates.slice(0, 4)) {
+            const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
+            const httpRes = await beforeDeadline(deadline, () =>
+              fetchFn(url, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': apiKey,
+                },
+                body,
+              }),
+            );
+            if (httpRes.ok) {
+              chosenModel = model;
+              pinHealthyModel(tier, model, candidates);
+              response = (await beforeDeadline(deadline, () =>
+                httpRes.json(),
+              )) as GeminiGenerateResponse;
+              break;
+            }
+            lastHttpStatus = httpRes.status;
+            // Fail over to the next active free-tier model on transient overload or unavailable model.
+            if (httpRes.status === 503 || httpRes.status === 404 || httpRes.status === 429) {
+              continue;
+            }
+            throw new LlmHttpError(httpRes.status);
+          }
+
+          if (!response) {
+            throw new LlmHttpError(lastHttpStatus ?? 500);
+          }
+
+          const inTok = Number(response.usageMetadata?.promptTokenCount ?? 0);
+          const outTok = Number(response.usageMetadata?.candidatesTokenCount ?? 0);
           await db.execute(
             `UPDATE llm_usage SET input_tokens = input_tokens + ?, output_tokens = output_tokens + ?
              WHERE day = ? AND tier = ?`,
@@ -191,9 +415,16 @@ export function createForgeLlmRunner(db: DbClient): LlmRunner {
           inputTokens += inTok;
           outputTokens += outTok;
 
-          const data = tryParseJsonWithSchema(extractTextFromResponse(response), schema);
+          const data = tryParseJsonWithSchema(extractTextFromGeminiResponse(response), schema);
           if (data !== null) {
-            return { ok: true, budgetExhausted: false, data, model, inputTokens, outputTokens };
+            return {
+              ok: true,
+              budgetExhausted: false,
+              data,
+              model: chosenModel,
+              inputTokens,
+              outputTokens,
+            };
           }
           // Provider exceptions, validation diagnostics and model output can contain private data.
           // Use only static diagnostics and re-request the original task without echoing the reply.
@@ -212,7 +443,12 @@ export function createForgeLlmRunner(db: DbClient): LlmRunner {
           reason: 'LLM response failed strict schema validation after retry',
         };
       } catch (err) {
-        const reason = err instanceof LlmTimeout ? 'LLM request timed out' : 'LLM request failed';
+        let reason = 'LLM request failed';
+        if (err instanceof LlmTimeout) {
+          reason = 'LLM request timed out';
+        } else if (err instanceof LlmHttpError && err.status === 429) {
+          reason = 'LLM rate limit reached';
+        }
         console.warn(`[close-call llm] ${tier} ${reason}`);
         return { ok: false, budgetExhausted: false, reason };
       }

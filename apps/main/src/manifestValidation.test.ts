@@ -42,8 +42,8 @@ describe('Forge manifest validation & app.rovo compatibility', () => {
       fs.readFileSync(path.join(repoRoot, 'apps/bitbucket/manifest.yml'), 'utf8'),
     ) as { app: { id: string } };
 
-    expect(mainYaml.app.id).toBe('ari:cloud:ecosystem::app/61041140-819e-4193-a97a-247e46fcc01a');
-    expect(bbYaml.app.id).toBe('ari:cloud:ecosystem::app/1ae11761-4457-47b5-967d-c0209ba4d746');
+    expect(mainYaml.app.id).toBe('ari:cloud:ecosystem::app/79165b94-d768-4b93-a345-209635eb3943');
+    expect(bbYaml.app.id).toBe('ari:cloud:ecosystem::app/31414cdc-0334-48f2-bd03-c380c6ed4406');
     expect(mainYaml.app.rovo.tag).toBe('closecal');
     expect(mainYaml.app.rovo.tag.length).toBeLessThanOrEqual(8);
     expect(mainYaml.app.rovo.description.length).toBeLessThanOrEqual(100);

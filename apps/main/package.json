@@ -14,7 +14,6 @@
     "@forge/bridge": "^7.5.0",
     "@forge/events": "^3.0.12",
     "@forge/kvs": "^2.1.4",
-    "@forge/llm": "^1.1.1",
     "@forge/react": "^12.6.1",
     "@forge/realtime": "^1.0.3",
     "@forge/resolver": "^2.0.2",

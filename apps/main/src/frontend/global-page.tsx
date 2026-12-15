@@ -991,7 +991,7 @@ export function GlobalSettingsApp() {
                 <Heading as="h4">Preview a comment or code change</Heading>
                 <Text>
                   Test how Close Call classifies a comment or short diff before relying on it in a
-                  project. Previewing may use 1 small-tier Forge LLM call against your daily budget
+                  project. Previewing may use 1 small-tier Gemini API call against your daily budget
                   unless rules-only mode is active. No data is saved.
                 </Text>
                 <Label labelFor="cc-try-input">Comment or diff text</Label>
@@ -1393,7 +1393,7 @@ export function GlobalSettingsApp() {
                       </SectionMessage>
                     ) : null}
                     <Label labelFor="cc-cap-small">
-                      Small tier daily cap (Haiku)
+                      Small tier daily cap (Gemini Flash-Lite)
                       {llmUsage
                         ? ` — used today: ${llmUsage.today.small.calls} of ${llmUsage.caps.small} attempts (${llmUsage.today.small.inputTokens} in / ${llmUsage.today.small.outputTokens} out tokens)`
                         : ''}
@@ -1407,7 +1407,7 @@ export function GlobalSettingsApp() {
                       }}
                     />
                     <Label labelFor="cc-cap-large">
-                      Large tier daily cap (Sonnet)
+                      Large tier daily cap (Gemini Flash)
                       {llmUsage
                         ? ` — used today: ${llmUsage.today.large.calls} of ${llmUsage.caps.large} attempts (${llmUsage.today.large.inputTokens} in / ${llmUsage.today.large.outputTokens} out tokens)`
                         : ''}

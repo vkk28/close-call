@@ -376,7 +376,7 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                   <div className="cc-row">
                     {readOnlySample ? (
                       <span className="cc-muted">
-                        Live Confluence exposure assessment requires Forge LLM + Confluence access.
+                        Live Confluence exposure assessment requires Gemini API + Confluence access.
                       </span>
                     ) : (
                       <>
@@ -543,7 +543,7 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                     {readOnlySample ? (
                       <p className="cc-muted" style={{ marginBottom: 10 }}>
                         Read-only example: reassessing a reworded fix against live Confluence pages
-                        requires a connected site with Forge LLM enabled.
+                        requires a connected site with Gemini API enabled.
                       </p>
                     ) : (
                       <div className="cc-row" style={{ marginBottom: 10 }}>

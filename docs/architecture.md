@@ -50,7 +50,7 @@ flowchart LR
 
 | App & surface | Modules & runtime primitives | Source |
 | --- | --- | --- |
-| **Main app (`apps/main`)** | `jira:issuePanel`, `jira:issueContext`, `jira:projectPage` (Custom UI), `jira:globalPage` (UI Kit Admin + dev-only console), `jira:dashboardGadget`, Confluence `macro`, `confluence:contentBylineItem`, 5 product/lifecycle triggers, 7 async queue consumers (`timeoutSeconds: 900`), 2 scheduled triggers, signed `webtrigger` (`cc-bridge`), `sql` (45 forward-only migrations `v001`–`v045`), `llm` (`claude`), `app.rovo` (`tag: closecal`), `rovo:agent`, `rovo:skill`, `rovo:mcp`, 13 `action` handlers | [`apps/main/manifest.yml`](../apps/main/manifest.yml) |
+| **Main app (`apps/main`)** | `jira:issuePanel`, `jira:issueContext`, `jira:projectPage` (Custom UI), `jira:globalPage` (UI Kit Admin + dev-only console), `jira:dashboardGadget`, Confluence `macro`, `confluence:contentBylineItem`, 5 product/lifecycle triggers, 7 async queue consumers (`timeoutSeconds: 900`), 2 scheduled triggers, signed `webtrigger` (`cc-bridge`), `sql` (45 forward-only migrations `v001`–`v045`), Google Gemini API backend egress (`generativelanguage.googleapis.com`, encrypted `GEMINI_API_KEY` with atomic daily caps & deterministic fallback), `app.rovo` (`tag: closecal`), `rovo:agent`, `rovo:skill`, `rovo:mcp`, 13 `action` handlers | [`apps/main/manifest.yml`](../apps/main/manifest.yml) |
 | **Bitbucket companion (`apps/bitbucket`)** | `bitbucket:repoPullRequestCard`, `bitbucket:workspaceSettingsMenuPage`, PR/push/build/deployment triggers, daily `scheduledTrigger` recovery polling, Forge secret storage (`kvs.setSecret()`) | [`apps/bitbucket/manifest.yml`](../apps/bitbucket/manifest.yml) |
 | **Cold-install recovery** | `ensureMigrated` tracks completion per installation (`installContext` / `cloudId`), coalesces overlapping initial requests in-process so callers never query incomplete tables, and retries idempotently via `migrationRunner` + `INSERT IGNORE` defaults if `onLifecycle` hits Forge's 25s trigger limit | [`apps/main/src/platform/migrations.ts`](../apps/main/src/platform/migrations.ts) |
 
@@ -59,7 +59,7 @@ flowchart LR
 This table is the single canonical inventory of the **10 tools** declared under `modules.rovo:mcp` in [`apps/main/manifest.yml`](../apps/main/manifest.yml) (validated automatically by `npm run validate:docs`). Atlassian hosts per-app Forge MCP endpoints at `https://mcp.atlassian.com/forge/<appId>`, giving Close Call's endpoint:
 
 ```text
-https://mcp.atlassian.com/forge/61041140-819e-4193-a97a-247e46fcc01a
+https://mcp.atlassian.com/forge/79165b94-d768-4b93-a345-209635eb3943
 ```
 
 <!-- mcp-inventory:start -->

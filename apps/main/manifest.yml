@@ -1,5 +1,5 @@
 app:
-  id: ari:cloud:ecosystem::app/61041140-819e-4193-a97a-247e46fcc01a
+  id: ari:cloud:ecosystem::app/79165b94-d768-4b93-a345-209635eb3943
   rovo:
     tag: closecal
     description: Verify safeguards, map close calls, and check cross-team exceptions.
@@ -20,11 +20,6 @@ modules:
   sql:
     - key: main
       engine: mysql
-
-  llm:
-    - key: main-llm
-      model:
-        - claude
 
   jira:issuePanel:
     - key: cc-issue-panel
@@ -402,8 +397,9 @@ modules:
       name: Investigate change risk
       function: fn-act-investigate
       actionVerb: GET
-      description: Run a multi-step prevention investigation across visible sprint work,
-        near misses, protection status, Confluence decision drift, and approved exceptions.
+      description: Run a multi-step prevention investigation across visible sprint
+        work, near misses, protection status, Confluence decision drift, and
+        approved exceptions.
       inputs:
         query:
           title: Investigation question
@@ -424,14 +420,16 @@ modules:
           title: Proposed change
           type: string
           required: false
-          description: Optional summary of a proposed fix or restriction to check against exceptions.
+          description: Optional summary of a proposed fix or restriction to check against
+            exceptions.
 
     - key: query_org_memory
       name: Query organizational memory
       function: fn-act-org-memory
       actionVerb: GET
-      description: Retrieve confirmed lessons, behavioral constraints, smallest counterexample,
-        legitimate exceptions, guardrails, and current protection status for a file or area.
+      description: Retrieve confirmed lessons, behavioral constraints, smallest
+        counterexample, legitimate exceptions, guardrails, and current
+        protection status for a file or area.
       inputs:
         question:
           title: Developer question
@@ -638,3 +636,7 @@ permissions:
     - read:graph:repository:external
     # Forge Storage / SQL / KVS
     - storage:app
+  external:
+    fetch:
+      backend:
+        - address: 'generativelanguage.googleapis.com'

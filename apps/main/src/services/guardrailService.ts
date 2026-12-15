@@ -497,7 +497,7 @@ export function createGuardrailService(deps: GuardrailServiceDeps) {
     await db.execute(
       `INSERT INTO rule_checks
        (id, guardrail_id, guardrail_revision, case_set, model, prompt_version, status, results, counts, verdict, created_at, finished_at)
-       VALUES (?, ?, ?, ?, 'claude-sonnet-4-6', ?, 'queued', NULL, NULL, NULL, ?, NULL)`,
+       VALUES (?, ?, ?, ?, 'gemini-flash', ?, 'queued', NULL, NULL, NULL, ?, NULL)`,
       [
         ruleCheckId,
         gr.id,

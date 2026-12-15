@@ -25,7 +25,7 @@ import {
  * Isolated, read-only sample workspace data boundary (Package 8).
  *
  * Strictly static and browser-local: entering the read-only example workspace
- * never calls Forge resolvers, Forge SQL, Forge LLM, Forge Realtime, or Bitbucket.
+ * never calls Forge resolvers, Forge SQL, Gemini API, Forge Realtime, or Bitbucket.
  * Sample records never mix into live project reporting.
  */
 

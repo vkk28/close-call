@@ -27,7 +27,7 @@ import {
 import { findCounterexample } from '@close-call/core';
 import { forgeDb } from './platform/db';
 import { ensureMigrated, extractInstallationScope } from './platform/migrations';
-import { createForgeLlmRunner } from './platform/llm';
+import { createGeminiLlmRunner } from './platform/llm';
 import { createForgePermissionGate } from './platform/permissions';
 import { createForgeJobManager } from './platform/jobs';
 import { createForgeProductApiClient } from './platform/jiraClient';
@@ -43,7 +43,7 @@ import { createTriggerHandlers } from './triggers/capture';
 
 function buildServices() {
   const db = forgeDb;
-  const llm = createForgeLlmRunner(db);
+  const llm = createGeminiLlmRunner(db);
   const permissions = createForgePermissionGate();
   const jobs = createForgeJobManager(db);
   const productApi = createForgeProductApiClient();

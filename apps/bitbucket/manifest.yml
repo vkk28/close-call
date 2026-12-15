@@ -1,5 +1,5 @@
 app:
-  id: ari:cloud:ecosystem::app/1ae11761-4457-47b5-967d-c0209ba4d746
+  id: ari:cloud:ecosystem::app/31414cdc-0334-48f2-bd03-c380c6ed4406
   runtime:
     name: nodejs22.x
     memoryMB: 256

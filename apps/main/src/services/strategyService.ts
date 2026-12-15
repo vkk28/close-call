@@ -24,7 +24,7 @@ import { createTeamworkGraphClient, GRAPH_FALLBACK_NOTICE, type GraphTransport }
 import type { PermissionGate } from '../platform/permissions';
 import type { ProductApiClient } from '../platform/jiraClient';
 import { getAreasForProject, getScopedSettings } from '../platform/settingsStore';
-import { getTodayLlmUsage } from '../platform/llm';
+import { getTodayLlmUsage, isLlmConfigured } from '../platform/llm';
 import { createViewerAccess } from './viewerAccess';
 import { createEvidenceService } from './evidenceService';
 import type { SecretStore } from './bridgeService';
@@ -759,7 +759,8 @@ export function createStrategyService(deps: StrategyServiceDeps) {
     const graphAllHealthy = graphHealth.length > 0 && !graphAnyUnhealthy;
     const bitbucketConfigured = Boolean(bridgeSecret && bridgeUrl);
     const bitbucketVerified = bitbucketConfigured && (verifiedReplayCount > 0 || testReportCount > 0);
-    const llmAvailable = usage.small.calls < settings.llmDailyCallsSmall;
+    const llmKeyConfigured = isLlmConfigured();
+    const llmAvailable = llmKeyConfigured && usage.small.calls < settings.llmDailyCallsSmall;
 
     const capabilities: ReadinessCapability[] = [
       {
@@ -769,14 +770,18 @@ export function createStrategyService(deps: StrategyServiceDeps) {
         owner: 'Project lead / Jira admin',
         explanation: llmAvailable
           ? hasRealRecords
-            ? 'Verified with non-demo project records. Comments, pre-release bugs, and manual reports run with Stage 1 + Forge LLM screening.'
-            : 'Configured for Jira comments, pre-release bugs, and manual reports (Stage 1 + Forge LLM screening). No non-demo records confirmed yet.'
-          : 'Configured in rules-only mode (daily small-tier LLM cap reached). Manual reporting still works.',
+            ? 'Verified with non-demo project records. Comments, pre-release bugs, and manual reports run with Stage 1 + Gemini API screening.'
+            : 'Configured for Jira comments, pre-release bugs, and manual reports (Stage 1 + Gemini API screening). No non-demo records confirmed yet.'
+          : !llmKeyConfigured
+            ? 'Configured in deterministic rules-only mode (GEMINI_API_KEY not set). Manual reporting and Stage 1 rules still work.'
+            : 'Configured in rules-only mode (daily small-tier LLM cap reached). Manual reporting still works.',
         recoveryAction: llmAvailable
           ? hasRealRecords
             ? null
             : 'Confirm a close call on a work item or run a 90-day backfill.'
-          : 'Increase daily LLM budget in Settings & bridge or wait for the daily reset.',
+          : !llmKeyConfigured
+            ? 'Set encrypted GEMINI_API_KEY via Forge variables to enable Gemini API screening.'
+            : 'Increase daily LLM budget in Settings & bridge or wait for the daily reset.',
       },
       {
         key: 'defense_map',
