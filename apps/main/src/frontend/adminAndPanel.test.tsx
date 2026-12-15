@@ -447,7 +447,7 @@ describe('Manual issue panel', () => {
   });
 
   it('Item 9: isolates failed sections in GlobalSettingsApp, preserves dirty settings on refresh, clears Try box on edit, and translates Graph job names', async () => {
-    forge.invoke.mockImplementation(async (name: string) => {
+    forge.invoke.mockImplementation(async (name: string, payload?: Record<string, unknown>) => {
       if (name === 'getCrossTeamView') throw new Error('aggregate down');
       if (name === 'getGraphHealth') {
         return [{ jobKey: 'owning_teams', healthy: false, checkedAt: '2026-12-10T10:00:00Z' }];
@@ -464,18 +464,30 @@ describe('Manual issue panel', () => {
             isDemo: false,
             renderedFormats: { agentsMd: 'RAW_AGENT_RULE_BODY' },
           },
+          {
+            id: 'g-no-check',
+            tag: 'CC-R10',
+            status: 'draft',
+            revision: 1,
+            text: 'Check retry token.',
+            textHash: 'h10',
+            isDemo: true,
+          },
         ];
       }
       if (name === 'getRuleCheck') {
-        return {
-          id: 'rc9',
-          guardrailId: 'g-empty-meta',
-          status: 'done',
-          verdict: 'improved',
-          label: 'Checked',
-          model: '',
-          counts: null,
-        };
+        if (payload?.['guardrailId'] === 'g-empty-meta') {
+          return {
+            id: 'rc9',
+            guardrailId: 'g-empty-meta',
+            status: 'done',
+            verdict: 'improved',
+            label: 'Checked',
+            model: '',
+            counts: null,
+          };
+        }
+        return {};
       }
       if (name === 'previewClassification') {
         return {
@@ -509,8 +521,9 @@ describe('Manual issue panel', () => {
     // Internal Graph job name translated to plain language
     expect(text()).toContain('Owning teams lookup');
     expect(text()).not.toContain('owning_teams');
-    // Empty model metadata does NOT render "()" and raw rule text is collapsed by default
+    // Empty model metadata / empty {} rule-check payload renders No check run yet (never "()" or blank badge)
     expect(text()).not.toContain('()');
+    expect(renderedText()).toContain('No check run yet');
     expect(text()).not.toContain('RAW_AGENT_RULE_BODY');
     await click('Show rendered agent rule');
     expect(text()).toContain('RAW_AGENT_RULE_BODY');

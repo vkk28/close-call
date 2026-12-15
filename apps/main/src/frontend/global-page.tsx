@@ -198,6 +198,16 @@ function validateLabeledExamples(raw: string): { cases: unknown[] | null; error:
   return { cases: parsed, error: null };
 }
 
+function isValidRuleCheck(rc: RuleCheckResponse | null | undefined): rc is RuleCheckResponse {
+  return Boolean(
+    rc &&
+      typeof rc.id === 'string' &&
+      rc.id.trim().length > 0 &&
+      typeof rc.status === 'string' &&
+      rc.status.trim().length > 0,
+  );
+}
+
 function humanizeGraphJob(jobKey: string): { label: string; capability: string } {
   if (jobKey === 'owning_teams') {
     return {
@@ -211,7 +221,7 @@ function humanizeGraphJob(jobKey: string): { label: string; capability: string }
       capability: 'Matches neighboring projects for cross-team requests',
     };
   }
-  if (jobKey === 'incident_links') {
+  if (jobKey === 'incident_links' || jobKey === 'trace_incident') {
     return {
       label: 'Incident link lookup',
       capability: 'Connects incidents to earlier close calls',
@@ -439,9 +449,10 @@ export function GlobalSettingsApp() {
         const rcSettled = await Promise.all(
           list.map(async (gr) => {
             try {
-              const rc = await invokeResolver<RuleCheckResponse | null>('getRuleCheck', {
+              const rawRc = await invokeResolver<RuleCheckResponse | null>('getRuleCheck', {
                 guardrailId: gr.id,
               });
+              const rc = isValidRuleCheck(rawRc) ? rawRc : null;
               return [gr.id, rc, rc ? ('loaded' as const) : ('absent' as const)] as const;
             } catch {
               return [gr.id, null, 'unavailable' as const] as const;
@@ -584,12 +595,12 @@ export function GlobalSettingsApp() {
           if (next?.status === 'done' || next?.status === 'failed') setJob(null);
         }
         for (const grId of activeRules.split(',').filter(Boolean)) {
-          const rc = await invokeResolver<RuleCheckResponse | null>('getRuleCheck', {
+          const rawRc = await invokeResolver<RuleCheckResponse | null>('getRuleCheck', {
             guardrailId: grId,
           });
           if (disposed) return;
-          if (rc) {
-            setRuleChecks((prev) => ({ ...prev, [grId]: rc }));
+          if (isValidRuleCheck(rawRc)) {
+            setRuleChecks((prev) => ({ ...prev, [grId]: rawRc }));
             setRuleCheckState((prev) => ({ ...prev, [grId]: 'loaded' }));
           }
         }
@@ -643,9 +654,10 @@ export function GlobalSettingsApp() {
     });
     setCaseInput((prev) => ({ ...prev, [guardrailId]: '' }));
     setRuleJob(startRes);
-    const rc = await invokeResolver<RuleCheckResponse | null>('getRuleCheck', {
+    const rawRc = await invokeResolver<RuleCheckResponse | null>('getRuleCheck', {
       ruleCheckId: startRes.ruleCheckId,
     });
+    const rc = isValidRuleCheck(rawRc) ? rawRc : null;
     setRuleChecks((prev) => ({ ...prev, [guardrailId]: rc }));
     setRuleCheckState((prev) => ({ ...prev, [guardrailId]: rc ? 'loaded' : 'absent' }));
     setNotice('Rule check submitted to the reference reviewer.');
@@ -1089,18 +1101,20 @@ export function GlobalSettingsApp() {
                             <Box padding="space.100" backgroundColor="elevation.surface">
                               <Stack space="space.075">
                                 <Inline space="space.100" alignBlock="center" shouldWrap>
-                                  <Lozenge
-                                    appearance={
-                                      rc.verdict === 'improved'
-                                        ? 'success'
-                                        : rc.verdict === 'no_improvement' ||
-                                            rc.verdict === 'trade_off'
-                                          ? 'removed'
-                                          : 'inprogress'
-                                    }
-                                  >
-                                    {rc.verdict ? rc.verdict.replaceAll('_', ' ') : rc.status}
-                                  </Lozenge>
+                                  {rc.verdict?.trim() || rc.status?.trim() ? (
+                                    <Lozenge
+                                      appearance={
+                                        rc.verdict === 'improved'
+                                          ? 'success'
+                                          : rc.verdict === 'no_improvement' ||
+                                              rc.verdict === 'trade_off'
+                                            ? 'removed'
+                                            : 'inprogress'
+                                      }
+                                    >
+                                      {(rc.verdict?.trim() || rc.status).replaceAll('_', ' ')}
+                                    </Lozenge>
+                                  ) : null}
                                   {rc.label ? <Text>{rc.label}</Text> : null}
                                   {rc.model?.trim() ? <Text>Model: {rc.model}</Text> : null}
                                   {isRunning ? (

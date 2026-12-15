@@ -496,7 +496,6 @@ modules:
         - Would one charge per order break split shipments?
         - Which safeguards stopped working?
         - We're changing payments this sprint. What should we be worried about?
-        - Show open team requests for our project
       actions:
         - get_close_calls
         - get_defense_map

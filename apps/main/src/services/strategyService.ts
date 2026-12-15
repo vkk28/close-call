@@ -723,6 +723,12 @@ export function createStrategyService(deps: StrategyServiceDeps) {
                SELECT 1 FROM signals s
                JOIN close_calls cc ON cc.id = s.close_call_id
                WHERE cr.owner_kind = 'signal' AND s.id = cr.owner_id AND cc.is_demo = TRUE
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM exposure_checks ec
+               JOIN callback_recipients rec ON rec.id = ec.recipient_id
+               JOIN callbacks cb ON cb.id = rec.callback_id
+               WHERE cr.owner_kind = 'exposure' AND ec.id = cr.owner_id AND cb.is_demo = TRUE
              )`,
         )
         .catch(() => ({ cnt: 0 })),
@@ -840,7 +846,7 @@ export function createStrategyService(deps: StrategyServiceDeps) {
         owner: 'Jira admin & Bitbucket workspace admin',
         docsPath: 'snippets/README.md',
         explanation: bitbucketVerified
-          ? `Verified: signed bridge configured and received ${verifiedReplayCount} CI replay(s) and ${testReportCount} normal-build test report(s).`
+          ? `Signed bridge is configured and received ${verifiedReplayCount} CI replay(s) and ${testReportCount} normal-build test report(s).`
           : bitbucketConfigured
             ? 'Configured locally (bridge URL and secret saved), but no Bitbucket replay or normal-build test report has arrived yet. Custom repository binding currently uses the development setup path.'
             : 'Needs setup: Bitbucket companion bridge secret is not configured yet. Local fire drills and built-in exercises still work.',

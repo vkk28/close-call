@@ -88,6 +88,10 @@ describe('Embedded Close Call surfaces', () => {
     expect(content()).toContain('Edit this macro');
     expect(forge.invoke).not.toHaveBeenCalled();
     expect(forge.addConfig).toHaveBeenCalledOnce();
+    // Macro config must NOT wrap in Stack/Box (Confluence rejects Stack in macro config)
+    const macroConfigJson = JSON.stringify(create(forge.addConfig.mock.calls[0]![0]).toJSON());
+    expect(macroConfigJson).not.toContain('"type":"Stack"');
+    expect(macroConfigJson).toContain('BILL in BILL-123');
   });
 
   it('normalizes the configured key and keeps the edit form usable after a save error', async () => {

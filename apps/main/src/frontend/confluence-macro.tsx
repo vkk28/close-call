@@ -17,11 +17,11 @@ import { projectKey, ResolverView } from './resolver-view';
 import type { MacroMapResponse } from '@close-call/contracts';
 
 function Config() {
+  // Confluence macro config only supports form primitives inside a fragment (no Stack/Box).
   return (
-    <Stack space="space.100">
-      <Label labelFor="projectId">Jira project key</Label>
+    <>
+      <Label labelFor="projectId">Jira project key (for example BILL in BILL-123)</Label>
       <Textfield name="projectId" placeholder="BILL" />
-      <Text>Enter the letters before the issue number, for example BILL in BILL-123.</Text>
       <Label labelFor="mode">Default view</Label>
       <RadioGroup
         name="mode"
@@ -31,7 +31,7 @@ function Config() {
           { label: 'Design checklist', value: 'design_checklist' },
         ]}
       />
-    </Stack>
+    </>
   );
 }
 
