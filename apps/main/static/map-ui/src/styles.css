@@ -19,10 +19,20 @@ body {
   line-height: 1.45;
 }
 
+html {
+  scroll-padding-top: 76px;
+}
+
 .cc-page {
   max-width: 1200px;
   margin: 0 auto;
   padding: 16px 20px 72px;
+}
+
+.cc-section-title,
+.cc-toolbar,
+.cc-btn {
+  scroll-margin-top: 76px;
 }
 
 .cc-sample-bar {
