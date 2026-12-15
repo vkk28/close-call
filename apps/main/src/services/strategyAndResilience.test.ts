@@ -183,6 +183,7 @@ describe('Strategy services: decision drift, dependency intelligence, readiness,
     });
     expect(resSub.status).toBe('revision_approved');
     expect(resSub.newChallengeRevision).toBe(2);
+    expect(resSub.revalidationQueued).toBe(false);
 
     const sgAfterSub = await db.queryOne<{ status: string }>(
       "SELECT status FROM safeguard_status WHERE safeguard_id = '01SG_STRAT_001'",
@@ -507,9 +508,23 @@ describe('Bridge replay recovery, weakened assertions, investigation, timeline, 
     expect(rDup.body['accepted']).toBe(false);
 
     // 4. Investigation pinpoints assertion_weakened transition between sha_pass_01 -> sha_weak_02
+    // Without independent test_report_checks rows, normalBuildPassed must be null (Ordinary build unknown)
     const evidence = createEvidenceService(db);
+    const invUnknown = await evidence.investigateProtectionLoss('01HOLE_STRAT_001');
+    expect(invUnknown?.challengeRevision).toBe(1);
+    expect(invUnknown?.revisions.every((r) => r.normalBuildPassed === null)).toBe(true);
+    expect(invUnknown?.transitions[0]?.summary).not.toContain('between two successful builds');
+
+    // Once independent ordinary test reports exist for both commits, normalBuildPassed becomes true
+    await db.execute(
+      `INSERT INTO test_report_checks
+       (id, repo_ref, branch, commit_sha, pipeline_uuid, total_cases, present, missing, failed, checked_at)
+       VALUES ('01TRC_1', 'ws/billing', 'main', 'sha_pass_01', '{pipe-pass-01}', 2, '[]', '[]', '[]', '2026-12-10 01:00:00.000'),
+              ('01TRC_2', 'ws/billing', 'main', 'sha_weak_02', '{pipe-weak-02}', 2, '[]', '[]', '[]', '2026-12-10 02:00:00.000')`,
+    );
     const inv = await evidence.investigateProtectionLoss('01HOLE_STRAT_001');
     expect(inv?.mechanism).toBe('assertion_weakened');
+    expect(inv?.revisions.every((r) => r.normalBuildPassed === true)).toBe(true);
     expect(inv?.transitions).toHaveLength(1);
     expect(inv?.transitions[0]).toMatchObject({
       kind: 'lost',

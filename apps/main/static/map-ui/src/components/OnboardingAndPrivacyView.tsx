@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import type {
   PrivacyInspectionResponse,
   ReadinessResponse,
@@ -23,65 +23,54 @@ export function WelcomeHero({
   onExploreWorkspace,
   onOpenReadiness,
   inSampleMode = false,
+  compact = false,
 }: {
   onTryChallenge: () => void;
   onExploreExample?: () => void;
   onExploreWorkspace?: () => void;
   onOpenReadiness?: () => void;
   inSampleMode?: boolean;
+  compact?: boolean;
 }) {
   const exploreHandler = onExploreExample ?? onExploreWorkspace;
   return (
-    <section className="cc-panel cc-hero" aria-label="Welcome to Close Call">
-      <h2 className="cc-hero-title">Welcome to Close Call</h2>
+    <section
+      className={`cc-panel cc-hero${compact ? ' cc-hero-compact' : ''}`}
+      aria-label="Start with Close Call"
+    >
+      <h2 className="cc-hero-title">Would our tests catch the same bug today?</h2>
       <p className="cc-hero-lead">
-        Two builds passed the same four tests. Only one caught the duplicate payment. Can you tell
-        which one?
+        Two builds passed the same four tests. One missed a duplicate charge.
       </p>
-      <p className="cc-muted" style={{ marginBottom: 12 }}>
-        Choose how you want to start. Trying a challenge or exploring the complete read-only example
-        requires zero provisioning, zero administrator rights, and makes zero writes to your
-        projects.
+
+      <div className="cc-row" style={{ marginBottom: 8 }}>
+        {exploreHandler ? (
+          <button
+            type="button"
+            className="cc-btn cc-btn-primary"
+            disabled={inSampleMode}
+            onClick={exploreHandler}
+          >
+            {inSampleMode ? 'Currently in read-only example' : 'Explore a complete example'}
+          </button>
+        ) : null}
+        <button type="button" className="cc-btn" onClick={onTryChallenge}>
+          Try a challenge
+        </button>
+      </div>
+
+      <p className="cc-muted" style={{ margin: '0 0 12px' }}>
+        Read-only · About 2 minutes · No changes to your project
       </p>
-      <div className="cc-metrics-grid" style={{ marginBottom: 12 }}>
-        <div className="cc-metric">
-          <strong>1. Try a challenge</strong>
-          <div className="cc-muted" style={{ margin: '4px 0 8px' }}>
-            About 60 seconds · No setup. Fool a passing test or diagnose a blind hidden change.
-          </div>
-          <button type="button" className="cc-btn cc-btn-primary" onClick={onTryChallenge}>
-            Try a challenge
+
+      {onOpenReadiness ? (
+        <div className="cc-row cc-hero-secondary">
+          <span className="cc-muted">Ready to use your own data?</span>
+          <button type="button" className="cc-btn" onClick={onOpenReadiness}>
+            {inSampleMode ? 'Exit example and check my setup' : 'Check project setup'}
           </button>
         </div>
-        {exploreHandler ? (
-          <div className="cc-metric">
-            <strong>2. Explore a complete example</strong>
-            <div className="cc-muted" style={{ margin: '4px 0 8px' }}>
-              About 2–3 minutes · Read-only, no setup. Tour the Defense Map, 5-stage replay,
-              Refunds exception, team matrix, and drift with zero writes.
-            </div>
-            <button
-              type="button"
-              className="cc-btn"
-              disabled={inSampleMode}
-              onClick={exploreHandler}
-            >
-              {inSampleMode ? 'Currently in example workspace' : 'Explore a complete example'}
-            </button>
-          </div>
-        ) : null}
-        {onOpenReadiness ? (
-          <div className="cc-metric">
-            <strong>3. Connect your organization</strong>
-            <div className="cc-muted" style={{ margin: '4px 0 8px' }}>
-              Live product · View actual installation prerequisites and optional integrations.
-            </div>
-            <button type="button" className="cc-btn" onClick={onOpenReadiness}>
-              Connect your organization
-            </button>
-          </div>
-        ) : null}
-      </div>
+      ) : null}
     </section>
   );
 }
@@ -90,20 +79,23 @@ export function OnboardingAndPrivacyView({
   projectId,
   onTryChallenge,
   onExploreExample,
-  onExploreMap,
+  onExitAndCheckSetup,
+  focusReadinessToken = 0,
   readOnlySample = false,
   sampleData,
 }: {
   projectId: string | null;
   onTryChallenge: () => void;
   onExploreExample?: () => void;
-  onExploreMap: () => void;
+  onExitAndCheckSetup?: () => void;
+  focusReadinessToken?: number;
   readOnlySample?: boolean;
   sampleData?: {
     readiness: ReadinessResponse;
     privacy: PrivacyInspectionResponse;
   } | null;
 }) {
+  const readinessRef = useRef<HTMLHeadingElement | null>(null);
   const loadReadiness = useCallback(
     () => invokeResolver<ReadinessResponse>('getReadinessStatus', {}),
     [],
@@ -119,25 +111,56 @@ export function OnboardingAndPrivacyView({
   const readinessData = readOnlySample ? (sampleData?.readiness ?? null) : readinessReq.data;
   const privacyData = readOnlySample ? (sampleData?.privacy ?? null) : privacyReq.data;
 
+  const focusReadinessSection = useCallback(() => {
+    if (readinessRef.current) {
+      readinessRef.current.focus();
+      if (typeof readinessRef.current.scrollIntoView === 'function') {
+        readinessRef.current.scrollIntoView({ block: 'start' });
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (focusReadinessToken > 0) {
+      focusReadinessSection();
+    }
+  }, [focusReadinessToken, focusReadinessSection]);
+
   return (
     <div>
       <WelcomeHero
         onTryChallenge={onTryChallenge}
-        onExploreExample={onExploreExample ?? onExploreMap}
-        onOpenReadiness={onExploreMap}
+        onExploreExample={onExploreExample}
+        onOpenReadiness={
+          readOnlySample && onExitAndCheckSetup ? onExitAndCheckSetup : focusReadinessSection
+        }
         inSampleMode={readOnlySample}
+        compact
       />
 
-      {/* #16: Live Integration Readiness */}
+      <div className="cc-banner" style={{ marginBottom: 16 }}>
+        <strong>Read-only example vs. live demo projects:</strong>{' '}
+        <strong>Explore a complete example</strong> runs locally in your browser for any Jira viewer
+        with zero writes, SQL calls, or AI usage. Provisioning actual Jira demo projects and
+        Confluence pages is optional and only available to Jira administrators under{' '}
+        <strong>Apps → Close Call → Demo workspace</strong>.
+      </div>
+
+      {/* Live Integration Readiness */}
       <section className="cc-panel" aria-label="Live integration readiness">
         <div className="cc-toolbar" style={{ marginBottom: 8 }}>
           <div>
-            <h3 className="cc-section-title" style={{ marginBottom: 2 }}>
-              Live integration readiness &amp; prerequisites
+            <h3
+              ref={readinessRef}
+              tabIndex={-1}
+              className="cc-section-title"
+              style={{ marginBottom: 2 }}
+            >
+              Project setup &amp; integration readiness
             </h3>
             <span className="cc-muted">
               {readOnlySample
-                ? 'Read-only example mode — showing live prerequisites separately from sample fixtures. Exit example mode to inspect live installation status.'
+                ? 'Viewing prerequisites while in the read-only example. Exit the example to inspect your live installation.'
                 : 'Derived from live checks against this installation\u2019s storage, bridge, and Graph health records.'}
             </span>
           </div>
@@ -146,7 +169,14 @@ export function OnboardingAndPrivacyView({
               Recheck readiness
             </button>
           ) : (
-            <span className="cc-lozenge cc-lozenge-info">Sample workspace (read-only)</span>
+            <div className="cc-row">
+              <span className="cc-lozenge cc-lozenge-info">Read-only example</span>
+              {onExitAndCheckSetup ? (
+                <button type="button" className="cc-btn" onClick={onExitAndCheckSetup}>
+                  Exit example and check my setup
+                </button>
+              ) : null}
+            </div>
           )}
         </div>
 
@@ -158,7 +188,7 @@ export function OnboardingAndPrivacyView({
           <RetryNotice retry={readinessReq.retry}>
             Could not check integration readiness.
           </RetryNotice>
-        ) : readinessData ? (
+        ) : readinessData && Array.isArray(readinessData.capabilities) ? (
           <ScrollTable label="Capability readiness status">
             <thead>
               <tr>
@@ -181,7 +211,7 @@ export function OnboardingAndPrivacyView({
                   <td>
                     <div>{cap.explanation}</div>
                     {cap.recoveryAction ? (
-                      <div className="cc-muted">Action: {cap.recoveryAction}</div>
+                      <div className="cc-muted">Next step: {cap.recoveryAction}</div>
                     ) : null}
                   </td>
                 </tr>
@@ -191,12 +221,12 @@ export function OnboardingAndPrivacyView({
         ) : null}
       </section>
 
-      {/* #13: "What Close Call knows" Privacy & Explainability Inspection */}
+      {/* Privacy & Explainability Inspection */}
       <section className="cc-panel" aria-label="What Close Call knows">
         <div className="cc-toolbar" style={{ marginBottom: 8 }}>
           <div>
             <h3 className="cc-section-title" style={{ marginBottom: 2 }}>
-              What Close Call knows (Privacy &amp; explainability inspection)
+              What Close Call knows (Privacy &amp; data boundaries)
             </h3>
             <span className="cc-muted">
               Reflects verified runtime data handling and your current viewer permissions.
@@ -219,7 +249,7 @@ export function OnboardingAndPrivacyView({
           </p>
         ) : !readOnlySample && privacyReq.failed ? (
           <RetryNotice retry={privacyReq.retry}>Could not load privacy inspection.</RetryNotice>
-        ) : privacyData ? (
+        ) : privacyData && Array.isArray(privacyData.rows) ? (
           <>
             <div className="cc-banner" role="status">
               <strong>Your current viewer scope:</strong> {privacyData.viewerAccessSummary}

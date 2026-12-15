@@ -22,7 +22,25 @@ body {
 .cc-page {
   max-width: 1200px;
   margin: 0 auto;
-  padding: 16px 20px 32px;
+  padding: 16px 20px 72px;
+}
+
+.cc-sample-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  background-color: var(--ds-surface-sunken, Canvas);
+  border: 1px solid var(--ds-border-information, Highlight);
+  border-left-width: 3px;
+  border-radius: 3px;
+  font-size: 13px;
 }
 
 .cc-header {
@@ -114,6 +132,7 @@ input:focus-visible,
   border: 1px solid var(--ds-border, GrayText);
   border-radius: 3px;
   padding: 6px 12px;
+  min-height: 32px;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -534,5 +553,197 @@ input:focus-visible,
 @media (max-width: 540px) {
   .cc-claim-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Decision screen (Compare runs), disclosures, touch-friendly chips & narrow risk cards */
+.cc-decision-title {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ds-text, CanvasText);
+}
+
+.cc-decision-lead {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--ds-text, CanvasText);
+}
+
+.cc-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.cc-compare-col {
+  border: 1px solid var(--ds-border, GrayText);
+  border-radius: 3px;
+  padding: 10px 12px;
+  background-color: var(--ds-surface-sunken, Canvas);
+}
+
+.cc-compare-col-active {
+  border-color: var(--ds-border-danger, Mark);
+  background-color: var(--ds-surface, Canvas);
+}
+
+.cc-compare-col-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.cc-kv-compact {
+  display: grid;
+  grid-template-columns: minmax(105px, auto) 1fr;
+  gap: 6px 10px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.cc-kv-compact dt {
+  color: var(--ds-text-subtle, GrayText);
+}
+
+.cc-kv-compact dd {
+  margin: 0;
+  font-weight: 500;
+}
+
+.cc-ledger-compare {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border, GrayText);
+  border-radius: 3px;
+  background-color: var(--ds-surface-sunken, Canvas);
+}
+
+.cc-ledger-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.cc-ledger-row-bad {
+  padding-top: 6px;
+  border-top: 1px solid var(--ds-border, GrayText);
+}
+
+.cc-ledger-tag {
+  min-width: 72px;
+  font-weight: 600;
+  color: var(--ds-text-subtle, GrayText);
+}
+
+.cc-disclosure summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ds-link, LinkText);
+  padding: 6px 0;
+  min-height: 32px;
+}
+
+.cc-disclosure summary:focus-visible,
+.cc-disclosure-inline summary:focus-visible {
+  outline: 2px solid var(--ds-border-focused, Highlight);
+  outline-offset: 2px;
+}
+
+.cc-disclosure-body {
+  padding-top: 8px;
+}
+
+.cc-disclosure-inline summary {
+  cursor: pointer;
+}
+
+.cc-mono-wrap {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.cc-token-remove {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 2px 8px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.cc-hero-compact {
+  margin-bottom: 12px;
+}
+
+.cc-hero-secondary {
+  padding-top: 8px;
+  border-top: 1px solid var(--ds-border, GrayText);
+}
+
+.cc-narrow-only {
+  display: none;
+}
+
+.cc-risk-list {
+  display: grid;
+  gap: 10px;
+}
+
+.cc-risk-card {
+  border: 1px solid var(--ds-border, GrayText);
+  border-radius: 3px;
+  padding: 10px 12px;
+  background-color: var(--ds-surface-sunken, Canvas);
+}
+
+.cc-risk-checks {
+  display: grid;
+  gap: 6px;
+}
+
+.cc-risk-check-btn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  text-align: left;
+  background-color: var(--ds-surface, Canvas);
+  color: var(--ds-text, CanvasText);
+  border: 1px solid var(--ds-border, GrayText);
+  border-radius: 3px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.cc-risk-check-selected {
+  border-color: var(--ds-border-focused, Highlight);
+  border-width: 2px;
+}
+
+.cc-risk-check-btn:focus-visible {
+  outline: 2px solid var(--ds-border-focused, Highlight);
+  outline-offset: 2px;
+}
+
+@media (max-width: 600px) {
+  .cc-compare-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cc-narrow-only {
+    display: block;
+  }
+
+  .cc-desktop-map {
+    display: none;
   }
 }

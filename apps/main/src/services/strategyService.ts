@@ -369,7 +369,12 @@ export function createStrategyService(deps: StrategyServiceDeps) {
   async function reviewDecisionDrift(
     actorAccountId: string,
     input: ReviewDecisionDriftInput,
-  ): Promise<{ driftId: string; status: string; newChallengeRevision: number | null }> {
+  ): Promise<{
+    driftId: string;
+    status: string;
+    newChallengeRevision: number | null;
+    revalidationQueued: boolean;
+  }> {
     const row = await db.queryOne<Record<string, unknown>>(
       'SELECT * FROM decision_drift_events WHERE id = ?',
       [input.driftId],
@@ -412,7 +417,12 @@ export function createStrategyService(deps: StrategyServiceDeps) {
         entity: 'decision_drift',
         entityId: input.driftId,
       });
-      return { driftId: input.driftId, status: 'editorial_dismissed', newChallengeRevision: null };
+      return {
+        driftId: input.driftId,
+        status: 'editorial_dismissed',
+        newChallengeRevision: null,
+        revalidationQueued: false,
+      };
     }
 
     // Substantive change: create new challenge revision preserving prior evidence against the original revision
@@ -494,7 +504,12 @@ export function createStrategyService(deps: StrategyServiceDeps) {
       details: { newRevision },
     });
 
-    return { driftId: input.driftId, status: 'revision_approved', newChallengeRevision: newRevision };
+    return {
+      driftId: input.driftId,
+      status: 'revision_approved',
+      newChallengeRevision: newRevision,
+      revalidationQueued: false,
+    };
   }
 
   // ── #4: Live Organizational Dependency Intelligence ──

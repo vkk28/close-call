@@ -9,6 +9,7 @@ export interface InvestigateProtectionLossParams {
   holeId: string;
   areaName: string | null;
   faultVectorName: string | null;
+  challengeRevision?: number | null;
   repairArtifactRef: string | null;
   isDemo: boolean;
   revisions: RevisionReplayPoint[];
@@ -39,7 +40,9 @@ export function investigateProtectionLoss(
 
   let lastEvaluatedStatus: 'pass' | 'miss' | null = null;
   let lastEvaluatedCommit: string | null = null;
+  let lastEvaluatedNormalBuildPassed: boolean | null = null;
   let unevaluatedSinceLast = 0;
+  let lostBetweenTwoPassingBuilds = false;
 
   for (const rev of normalRevisions) {
     if (rev.challengeResult === 'unevaluated' || rev.challengeResult === 'inconclusive') {
@@ -50,10 +53,19 @@ export function investigateProtectionLoss(
     if (lastEvaluatedStatus === 'pass' && rev.challengeResult === 'miss') {
       const mech = classifyMissMechanism(rev);
       const exact = unevaluatedSinceLast === 0;
+      const bothBuildsPassed =
+        lastEvaluatedNormalBuildPassed === true && rev.normalBuildPassed === true;
+      lostBetweenTwoPassingBuilds = bothBuildsPassed;
+      const buildNote =
+        rev.normalBuildPassed === true
+          ? 'while every normal test still ran and passed'
+          : rev.normalBuildPassed === false
+            ? 'while the ordinary build also failed'
+            : 'with ordinary build status unknown';
       const summary =
         mech === 'assertion_weakened'
           ? exact
-            ? `Protection disappeared at ${rev.commitSha} while every normal test still ran and passed (assertion weakened).`
+            ? `Protection disappeared at ${rev.commitSha} ${buildNote} (assertion weakened).`
             : `Protection disappeared between ${lastEvaluatedCommit} and ${rev.commitSha} (${unevaluatedSinceLast} intermediate revision(s) unevaluated); all expected tests ran but stopped catching the defect.`
           : exact
             ? `Protection disappeared at ${rev.commitSha} because expected safeguard tests dropped out of normal build discovery.`
@@ -84,6 +96,7 @@ export function investigateProtectionLoss(
 
     lastEvaluatedStatus = rev.challengeResult;
     lastEvaluatedCommit = rev.commitSha;
+    lastEvaluatedNormalBuildPassed = rev.normalBuildPassed;
     unevaluatedSinceLast = 0;
   }
 
@@ -92,12 +105,12 @@ export function investigateProtectionLoss(
   const latestNormal = normalRevisions.at(-1) ?? null;
 
   let mechanism: LossMechanism = 'none';
-  if (latestLost) {
+  if (latestNormal && latestNormal.challengeResult === 'inconclusive') {
+    mechanism = latestLost ? latestLost.mechanism : 'control_broken';
+  } else if (latestLost) {
     mechanism = latestLost.mechanism;
   } else if (latestNormal && latestNormal.challengeResult === 'miss') {
     mechanism = classifyMissMechanism(latestNormal);
-  } else if (latestNormal && latestNormal.challengeResult === 'inconclusive') {
-    mechanism = 'control_broken';
   }
 
   let headline = 'No protection loss observed in recorded normal-build revisions.';
@@ -105,16 +118,25 @@ export function investigateProtectionLoss(
     'All evaluated normal-build revisions rejected both defective variants and accepted the corrected implementation.';
 
   if (latestLost) {
+    const contextPhrase = lostBetweenTwoPassingBuilds
+      ? 'between two successful builds'
+      : 'in a normal-build replay';
     headline =
       mechanism === 'assertion_weakened'
-        ? 'Protection disappeared between two successful builds (assertion weakened).'
-        : 'Protection disappeared between two successful builds (tests dropped from discovery).';
+        ? `Protection disappeared ${contextPhrase} (assertion weakened).`
+        : `Protection disappeared ${contextPhrase} (tests dropped from discovery).`;
     narrative = latestLost.summary;
     if (transitions.length > 1) {
       narrative += ` Observed ${transitions.length} protection state transitions across the recorded interval.`;
     }
+    if (latestNormal && latestNormal.challengeResult === 'inconclusive') {
+      narrative += ' A later replay was inconclusive and cannot clear the prior loss.';
+    }
   } else if (latestNormal && latestNormal.challengeResult === 'miss') {
     headline = 'Latest normal-build challenge did not reject the recorded defect.';
+    narrative = latestNormal.explanation;
+  } else if (latestNormal && latestNormal.challengeResult === 'inconclusive') {
+    headline = 'Latest normal-build replay was inconclusive.';
     narrative = latestNormal.explanation;
   } else if (normalRevisions.length === 0) {
     headline = 'No normal-build replay history recorded yet.';
@@ -126,6 +148,7 @@ export function investigateProtectionLoss(
     holeId: params.holeId,
     areaName: params.areaName,
     faultVectorName: params.faultVectorName,
+    challengeRevision: params.challengeRevision ?? null,
     headline,
     narrative,
     mechanism,

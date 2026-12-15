@@ -8,11 +8,20 @@ interface Props {
   projectId: string;
   faultVectorId: string | null;
   windowDays: number;
+  readOnlySample?: boolean;
   overrideData?: PatternTimelineResponse | null;
 }
 
-export function PatternTimelineView({ projectId, faultVectorId, windowDays, overrideData }: Props) {
+export function PatternTimelineView({
+  projectId,
+  faultVectorId,
+  windowDays,
+  readOnlySample = false,
+  overrideData,
+}: Props) {
+  const isSample = readOnlySample || Boolean(overrideData);
   const [expanded, setExpanded] = useState(Boolean(overrideData));
+  const [showEventList, setShowEventList] = useState(false);
   const [stepIndex, setStepIndex] = useState<number | null>(null);
   const [compareMode, setCompareMode] = useState(false);
 
@@ -70,7 +79,9 @@ export function PatternTimelineView({ projectId, faultVectorId, windowDays, over
         <div>
           <div className="cc-toolbar" style={{ marginBottom: 8 }}>
             <div className="cc-row">
-              <span className="cc-muted">Current live status:</span>
+              <span className="cc-muted">
+                {isSample ? 'Example snapshot:' : 'Current live status:'}
+              </span>
               <span
                 className={
                   data?.currentStatus === 'protection_lost'
@@ -82,7 +93,9 @@ export function PatternTimelineView({ projectId, faultVectorId, windowDays, over
               >
                 {(data?.currentStatus ?? 'unverified').replaceAll('_', ' ')}
               </span>
-              {data?.hasDemoData ? <span className="cc-lozenge">Demo data</span> : null}
+              {data?.hasDemoData ? (
+                <span className="cc-lozenge">{isSample ? 'Read-only sample' : 'Demo data'}</span>
+              ) : null}
             </div>
             <div className="cc-row">
               <button
@@ -105,9 +118,22 @@ export function PatternTimelineView({ projectId, faultVectorId, windowDays, over
                 type="button"
                 className={`cc-btn ${compareMode ? 'cc-btn-primary' : ''}`}
                 aria-pressed={compareMode}
+                disabled={events.length < 2}
                 onClick={() => setCompareMode((v) => !v)}
               >
-                Compare before vs after
+                {compareMode
+                  ? 'Hide comparison'
+                  : events.length >= 2 && activeEvent
+                    ? `Compare ${events[0]!.occurredAt.slice(0, 10)} vs ${activeEvent.occurredAt.slice(0, 10)}`
+                    : 'Compare before vs after'}
+              </button>
+              <button
+                type="button"
+                className="cc-btn"
+                aria-expanded={showEventList}
+                onClick={() => setShowEventList((v) => !v)}
+              >
+                {showEventList ? `Hide all ${events.length} events` : `Show all ${events.length} events`}
               </button>
             </div>
           </div>
@@ -182,47 +208,49 @@ export function PatternTimelineView({ projectId, faultVectorId, windowDays, over
             </div>
           ) : null}
 
-          <ScrollTable label="Chronological pattern events">
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Event</th>
-                <th>Defense</th>
-                <th>Status at point</th>
-              </tr>
-            </thead>
-            <tbody>
-              {events.map((ev, idx) => (
-                <tr key={ev.id} aria-current={idx === activeIdx ? 'step' : undefined}>
-                  <td>{ev.occurredAt.slice(0, 10)}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="cc-btn"
-                      onClick={() => setStepIndex(idx)}
-                    >
-                      {ev.title}
-                    </button>
-                    <div className="cc-muted">{ev.description}</div>
-                  </td>
-                  <td className="cc-muted">{ev.defenseLayerName ?? '—'}</td>
-                  <td>
-                    <span
-                      className={
-                        ev.safeguardStatusAtPoint === 'protection_lost'
-                          ? 'cc-lozenge cc-lozenge-danger'
-                          : ev.safeguardStatusAtPoint === 'protected'
-                            ? 'cc-lozenge cc-lozenge-success'
-                            : 'cc-lozenge'
-                      }
-                    >
-                      {ev.safeguardStatusAtPoint.replaceAll('_', ' ')}
-                    </span>
-                  </td>
+          {showEventList ? (
+            <ScrollTable label="Chronological pattern events">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Event</th>
+                  <th>Defense</th>
+                  <th>Status at point</th>
                 </tr>
-              ))}
-            </tbody>
-          </ScrollTable>
+              </thead>
+              <tbody>
+                {events.map((ev, idx) => (
+                  <tr key={ev.id} aria-current={idx === activeIdx ? 'step' : undefined}>
+                    <td>{ev.occurredAt.slice(0, 10)}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="cc-btn"
+                        onClick={() => setStepIndex(idx)}
+                      >
+                        {ev.title}
+                      </button>
+                      <div className="cc-muted">{ev.description}</div>
+                    </td>
+                    <td className="cc-muted">{ev.defenseLayerName ?? '—'}</td>
+                    <td>
+                      <span
+                        className={
+                          ev.safeguardStatusAtPoint === 'protection_lost'
+                            ? 'cc-lozenge cc-lozenge-danger'
+                            : ev.safeguardStatusAtPoint === 'protected'
+                              ? 'cc-lozenge cc-lozenge-success'
+                              : 'cc-lozenge'
+                        }
+                      >
+                        {ev.safeguardStatusAtPoint.replaceAll('_', ' ')}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </ScrollTable>
+          ) : null}
         </div>
       )}
     </section>

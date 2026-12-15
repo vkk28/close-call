@@ -514,6 +514,33 @@ export function createEvidenceService(db: DbClient) {
         )
       : [];
 
+    // Independent ordinary-build verification comes strictly from matching test_report_checks
+    // for the repository + commit SHA — never inferred solely from a passing corrected replay variant.
+    const candidateRepos = Array.from(
+      new Set(
+        [
+          hole.challenge?.scope.repoRef ?? '',
+          ...hole.safeguards.map((s) => s.repoRef ?? ''),
+        ].filter((r) => r.trim().length > 0),
+      ),
+    );
+    const normalBuildByCommit = new Map<string, boolean>();
+    for (const repoRef of candidateRepos) {
+      const checkRows = await db.queryRows<{ commit_sha: string; failed: unknown }>(
+        `SELECT commit_sha, failed
+         FROM test_report_checks
+         WHERE repo_ref = ?
+         ORDER BY checked_at ASC`,
+        [repoRef],
+      );
+      for (const chk of checkRows) {
+        const sha = String(chk.commit_sha ?? '').trim();
+        if (!sha) continue;
+        const failedArr = parseJsonCol<string[]>(chk.failed, []);
+        normalBuildByCommit.set(sha, failedArr.length === 0);
+      }
+    }
+
     const revisions: RevisionReplayPoint[] = replayRows.map((row) => {
       const pv = parseJsonCol<Record<string, unknown>>(row['per_version'], {});
       const recordedPerVer = pv['perVersion'] as
@@ -558,21 +585,33 @@ export function createEvidenceService(db: DbClient) {
       const challengeResult: RevisionReplayPoint['challengeResult'] =
         res === 'pass' || res === 'miss' || res === 'inconclusive' ? res : 'unevaluated';
       const correctedOutcome = outcomeFor('corrected');
+      const path = (String(row['path']) as RevisionReplayPoint['path']) || 'normal';
+      const commitSha = row['commit_sha'] ? String(row['commit_sha']) : 'unknown';
+      const provenance = String(row['provenance']);
+
+      let normalBuildPassed: boolean | null = null;
+      if (path === 'normal') {
+        if (normalBuildByCommit.has(commitSha)) {
+          normalBuildPassed = normalBuildByCommit.get(commitSha)!;
+        } else if (typeof pv['normalBuildPassed'] === 'boolean') {
+          normalBuildPassed = pv['normalBuildPassed'];
+        }
+      }
 
       return {
         id: String(row['id']),
-        commitSha: row['commit_sha'] ? String(row['commit_sha']) : 'unknown',
+        commitSha,
         recordedAt: toIsoUtc(row['finished_at'] ?? row['created_at']),
-        normalBuildPassed: correctedOutcome !== 'fail',
+        normalBuildPassed,
         challengeResult,
-        path: (String(row['path']) as RevisionReplayPoint['path']) || 'normal',
+        path,
         testsSelected,
         expectedTests,
         originalOutcome: outcomeFor('original'),
         overcorrectionOutcome: outcomeFor('overcorrection'),
         correctedOutcome,
         explanation: row['reason'] ? String(row['reason']) : 'Replay recorded.',
-        provenance: String(row['provenance']),
+        provenance,
       };
     });
 
@@ -580,6 +619,7 @@ export function createEvidenceService(db: DbClient) {
       holeId: hole.id,
       areaName: hole.areaName,
       faultVectorName: hole.faultVectorName,
+      challengeRevision: hole.challenge?.revision ?? null,
       repairArtifactRef: hole.artifactRef,
       isDemo: hole.isDemo,
       revisions,

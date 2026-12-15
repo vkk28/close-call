@@ -8,6 +8,7 @@ import { CallbacksView } from './components/CallbacksView.js';
 
 const bridge = vi.hoisted(() => ({
   invoke: vi.fn(),
+  router: { open: vi.fn() },
   view: { getContext: vi.fn(), theme: { enable: vi.fn(async () => undefined) } },
   realtime: { subscribeGlobal: vi.fn() },
 }));
@@ -101,6 +102,8 @@ describe('Project and map interactions', () => {
         .props.onKeyDown({ key: 'ArrowRight', preventDefault: vi.fn() });
     });
     expect(tree.root.findByProps({ id: 'tab-hole' }).props.tabIndex).toBe(0);
+    expect(text(tree.root)).toContain('Can you make a broken payment look correct?');
+    await click('Ledger simulator');
     expect(text(tree.root)).toContain('Sample exercise');
   });
 
@@ -108,7 +111,7 @@ describe('Project and map interactions', () => {
     await mount();
     const cells = tree.root.findAllByType('g').filter((node) => node.props['aria-label']);
     const label = cells[0]!.props['aria-label'];
-    expect(label).toContain('4 passed, 0 stopped, 4 reached, protection lost');
+    expect(label).toContain('4 slipped through (0 caught of 4 reaching Tests), protection lost');
     let resolve!: (value: unknown) => void;
     bridge.invoke.mockReturnValueOnce(
       new Promise((done) => {
@@ -168,7 +171,8 @@ describe('Project and map interactions', () => {
 
   it('keeps local exercise edits accurate for other tokens and enforces the operation limit', async () => {
     await mount();
-    await click('Holes & exercise');
+    await click('Protection gaps & exercise');
+    await click('Ledger simulator');
     await click('Try A, A, A');
     expect(text(tree.root)).toContain('Expected effects A.');
     await click('+ C');
@@ -199,37 +203,41 @@ describe('Project and map interactions', () => {
     const moved = run('moved', 'abc', false);
     bridge.invoke
       .mockResolvedValueOnce(hole)
-      .mockResolvedValueOnce({ runs: [moved, run('direct', 'xyz', true)] });
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ holeId: hole.id, runs: [moved, run('direct', 'xyz', true)] });
     await click('Compare runs');
-    expect(text(tree.root)).not.toContain('on the same commit');
-    await click('Back to defense map');
+    expect(text(tree.root)).not.toContain('Diagnostic direct-file run (abc)');
+    await click('← Back to map');
     bridge.invoke
       .mockResolvedValueOnce(hole)
+      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({
+        holeId: hole.id,
         runs: [moved, run('direct', 'abc', true), run('restored', 'xyz', true)],
       });
     await click('Compare runs');
-    expect(text(tree.root)).toContain('on the same commit caught it');
-    expect(text(tree.root)).toContain('sample map stays at the earlier miss');
-    expect(text(tree.root)).toContain('After move · normal');
-    expect(text(tree.root)).toContain('After repair · normal');
+    expect(text(tree.root)).toContain('Diagnostic direct-file run (abc)');
+    expect(text(tree.root)).toContain('After move');
+    expect(text(tree.root)).toContain('After repair');
     expect(tree.root.findAllByType('summary').map(text)).toContain('1 test');
   });
 
   it('keeps hole evidence when optional replay history fails and distinguishes all three actions', async () => {
     await mount();
-    bridge.invoke.mockResolvedValueOnce(hole).mockRejectedValueOnce(new Error('private detail'));
+    bridge.invoke
+      .mockResolvedValueOnce(hole)
+      .mockRejectedValueOnce(new Error('private detail'))
+      .mockRejectedValueOnce(new Error('private detail'));
     await click('Compare runs');
-    expect(text(tree.root)).toContain('Could not load replay history');
+    expect(text(tree.root)).toContain('Could not load replay evidence');
     expect(text(tree.root)).not.toContain('private detail');
     expect(text(tree.root)).toContain(hole.consequence);
-    expect(text(tree.root)).toContain(hole.safeguards[0]!.identifier);
-    await click('Back to defense map');
+    await click('← Back to map');
     await click('Open repair');
-    expect(text(tree.root)).toContain('Sample repair');
-    await click('Back to defense map');
-    await click('Replay after repair');
-    expect(text(tree.root)).toContain('does not run CI');
+    expect(text(tree.root)).toContain('Protection gaps & exercise');
+    await click('← Back to map');
+    await click('View recorded repair');
+    expect(text(tree.root)).toContain('Back to map');
   });
 });
 
@@ -339,9 +347,9 @@ describe('Callback review', () => {
 describe('Strategy enhancements: playground, trace mode, timeline, intelligence, and privacy/readiness UI', () => {
   it('runs the multi-domain counterexample playground locally across Payments, Inventory, and Scheduling', async () => {
     await mount();
-    await click('Holes & exercise');
+    await click('Protection gaps & exercise');
     // Payments default: run search to see weak assertions fooled by A -> A -> B
-    expect(text(tree.root)).toContain('Can you fool a passing test?');
+    expect(text(tree.root)).toContain('Can you make a broken payment look correct?');
     await click('Find a counterexample');
     expect(text(tree.root)).toContain('A → A → B');
 
@@ -351,9 +359,11 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
 
     // Switch to Inventory and Scheduling domains
     await click('Inventory');
-    expect(text(tree.root)).toContain('Repeated stock reservation');
+    expect(text(tree.root)).toContain('Can you make double stock deduction look correct?');
+    expect(text(tree.root)).toContain('demo-repo/domains/inventory/inventory.py');
     await click('Scheduling');
-    expect(text(tree.root)).toContain('Recurring appointment across DST');
+    expect(text(tree.root)).toContain('Can you make a daylight-saving shift look correct?');
+    expect(text(tree.root)).toContain('demo-repo/domains/scheduling/scheduling.py');
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
   });
 
@@ -428,7 +438,7 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
     // Open on-demand incident reconstruction timeline & compare before vs after
     await click('Reconstruct pattern history');
     expect(text(tree.root)).toContain('Protection disappeared');
-    await click('Compare before vs after');
+    await click('Compare 2026-04-01 vs 2026-04-05');
     expect(text(tree.root)).toContain('Earliest recorded point');
     expect(text(tree.root)).toContain('Selected / latest point');
   });
@@ -561,9 +571,9 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
     });
 
     await mount();
-    await click('Dependencies & drift');
+    await click('Changes at risk');
     expect(text(tree.root)).toContain('BILL-77');
-    expect(text(tree.root)).toContain('Cross-team executable verification matrix');
+    expect(text(tree.root)).toContain('Cross-team verification matrix');
     expect(text(tree.root)).toContain('Split shipment policy changed.');
 
     await click('Editorial / spelling only (keep evidence)');
@@ -572,16 +582,16 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
       action: 'confirm_editorial',
     });
 
-    await click('Quick start & privacy');
-    expect(text(tree.root)).toContain('Live integration readiness');
+    await click('Setup & privacy');
+    expect(text(tree.root)).toContain('Project setup & integration readiness');
     expect(text(tree.root)).toContain('What Close Call knows');
     expect(text(tree.root)).toContain('Source code and diffs');
   });
 
-  it('runs Blind challenge mode with ephemeral prediction, evidence-only diagnosis, accessible reveal, randomizer, and reset (zero backend writes)', async () => {
+  it('runs Blind challenge mode with deliberate Predict -> Diagnose -> Reveal -> Next case flow (zero backend writes)', async () => {
     await mount();
     bridge.invoke.mockClear();
-    await click('Holes & exercise');
+    await click('Protection gaps & exercise');
     await click('Blind challenge mode');
 
     // Choose Blind Case #3 (weakened assertion) — before reveal, hidden change title must NOT appear
@@ -589,8 +599,11 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
     await act(async () => {
       caseSelect.props.onChange({ target: { value: 'blind-03' } });
     });
-    expect(text(tree.root)).toContain('Observed build & replay signals');
+    expect(text(tree.root)).toContain('Observed signals (hidden change sealed)');
+    expect(text(tree.root)).toContain('Your guess stays in this tab.');
     expect(text(tree.root)).not.toContain('Operation-level assertion weakened to check $60 total only');
+    // Diagnose button is disabled until a prediction is selected (or explicit skip clicked)
+    expect(findButton('Diagnose from evidence')?.props.disabled).toBe(true);
 
     // Make ephemeral prediction
     const predSelect = tree.root.findByProps({ id: 'cc-blind-prediction' });
@@ -598,19 +611,20 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
       predSelect.props.onChange({ target: { value: 'assertion_weakened' } });
     });
 
-    // Run evidence-only diagnosis
+    // Run evidence-only diagnosis — prediction becomes frozen after diagnosis
     await click('Diagnose from evidence');
     expect(text(tree.root)).toContain('Assertion weakened');
     expect(text(tree.root)).toContain('Matches your prediction');
+    expect(tree.root.findByProps({ id: 'cc-blind-prediction' }).props.disabled).toBe(true);
 
     // Reveal hidden change
     await click('Reveal hidden change');
     expect(text(tree.root)).toContain('Operation-level assertion weakened to check $60 total only');
 
-    // Reset clears diagnosis & reveal without calling backend
-    await click('Reset round');
+    // Next case starts a fresh round and clears prior reveal without calling backend
+    await click('Start next blind case');
     expect(text(tree.root)).not.toContain('Matches your prediction');
-    await click('Random blind case');
+    expect(text(tree.root)).not.toContain('Revealed hidden change:');
     expect(bridge.invoke).not.toHaveBeenCalled();
   });
 
@@ -689,9 +703,9 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
 
     await mount();
     await click('Protection effectiveness');
-    expect(text(tree.root)).toContain('What happened to the lessons we learned?');
+    expect(text(tree.root)).toContain('Which fixes still need proof?');
     expect(text(tree.root)).toContain('distinct confirmed close calls');
-    expect(text(tree.root)).toContain('Recurring patterns dependent on human intervention');
+    expect(text(tree.root)).toContain('Areas still caught only by human review');
     expect(text(tree.root)).toContain('tests.test_operations::test_retry');
 
     await click('Repair');
@@ -724,51 +738,61 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
     });
 
     await mount();
-    // All 3 onboarding choices appear on an empty project
-    expect(text(tree.root)).toContain('Try a challenge');
+    // Empty start screen leads directly with primary example action and hides zero-value metrics & map view switcher
+    expect(text(tree.root)).toContain('Would our tests catch the same bug today?');
     expect(text(tree.root)).toContain('Explore a complete example');
-    expect(text(tree.root)).toContain('Connect your organization');
+    expect(text(tree.root)).toContain('Try a challenge');
+    expect(text(tree.root)).toContain('Check project setup');
+    expect(findButton('Table view')).toBeUndefined();
+    expect(text(tree.root)).not.toContain('Escapes (incidents');
 
     // Clear initial getDefenseMap call; everything from here until exit MUST make ZERO backend calls!
     bridge.invoke.mockClear();
     bridge.realtime.subscribeGlobal.mockClear();
 
     await click('Explore a complete example');
-    expect(text(tree.root)).toContain('Read-only example workspace');
+    expect(text(tree.root)).toContain('Read-only example');
+    expect(text(tree.root)).toContain('Practice here without changing your project.');
     expect(text(tree.root)).toContain('EXAMPLE-BILL');
-    expect(text(tree.root)).toContain('Exit example workspace');
+    expect(text(tree.root)).toContain('Exit example');
+    expect(text(tree.root)).toContain('Example snapshot:');
+    expect(text(tree.root)).not.toContain('Current live status:');
 
-    // Defense Map -> Table -> Protection effectiveness -> Compare runs (5-stage replay + Claim Card + Loss investigation)
+    // Defense Map -> Table -> Protection effectiveness (6 confirmed close calls matching map's 6!) -> Compare runs
     await click('Table view');
     expect(text(tree.root)).toContain('Retry idempotency');
     await click('Protection effectiveness');
-    expect(text(tree.root)).toContain('What happened to the lessons we learned?');
+    expect(text(tree.root)).toContain('Which fixes still need proof?');
     expect(text(tree.root)).toContain('inventory-service');
 
     await click('Compare runs');
+    expect(text(tree.root)).toContain('Protection lost · A duplicate charge passed the tests');
     expect(text(tree.root)).toContain('Current state: lost');
     expect(text(tree.root)).toContain('Behavioral rule');
     expect(text(tree.root)).toContain('Weakened assertion');
     expect(text(tree.root)).toContain('After repair');
     expect(text(tree.root)).toContain('Read-only example: Recording owner confirmations');
 
-    // Callbacks (Refunds exception & contrast pair, zero mutation buttons)
-    await click('Callbacks');
+    // Direct jump to Refunds perspective & return back
+    await click('Why one charge per order breaks Refunds');
+    expect(text(tree.root)).toContain("Viewing from Refunds' perspective");
     expect(text(tree.root)).toContain('Partial Capture & Split Settlement');
     expect(text(tree.root)).toContain('conflicts');
     expect(text(tree.root)).not.toContain('Assess our exposure');
+    await click('← Back to Billing comparison');
+    expect(text(tree.root)).toContain('Protection lost · A duplicate charge passed the tests');
 
-    // Dependencies & drift (Team verification matrix + Decision drift, zero mutation buttons)
-    await click('Dependencies & drift');
+    // Changes at risk (Team verification matrix + Policy drift, zero mutation buttons)
+    await click('Changes at risk');
     expect(text(tree.root)).toContain('SAMPLE-219');
     expect(text(tree.root)).toContain('Billing (sample)');
     expect(text(tree.root)).toContain('Refunds (sample)');
     expect(text(tree.root)).toContain('Checkout (sample)');
-    expect(text(tree.root)).toContain('Confluence decision drift');
-    expect(text(tree.root)).not.toContain('Record verification');
+    expect(text(tree.root)).toContain('Confluence policy drift');
+    expect(text(tree.root)).not.toContain('Save for my team only');
 
-    // Quick start & privacy
-    await click('Quick start & privacy');
+    // Setup & privacy
+    await click('Setup & privacy');
     expect(text(tree.root)).toContain('What Close Call knows');
     expect(text(tree.root)).toContain('Read-only example workspace: viewing isolated sample fixtures only');
 
@@ -776,18 +800,18 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
     expect(bridge.invoke).not.toHaveBeenCalled();
     expect(bridge.realtime.subscribeGlobal).not.toHaveBeenCalled();
 
-    // Exit example workspace returns cleanly to the empty live project (no sample counts leaked)
-    await click('Exit example workspace');
+    // Exit example returns cleanly to the empty live project (no sample counts leaked)
+    await click('Exit example');
     expect(text(tree.root)).not.toContain('EXAMPLE-BILL');
-    expect(text(tree.root)).toContain('Welcome to Close Call');
+    expect(text(tree.root)).toContain('Would our tests catch the same bug today?');
 
     // Rapid re-enter & exit stability check
     bridge.invoke.mockClear();
     await click('Explore a complete example');
     expect(bridge.invoke).not.toHaveBeenCalled();
-    expect(text(tree.root)).toContain('Read-only example workspace');
-    await click('Exit example workspace');
-    expect(text(tree.root)).toContain('Welcome to Close Call');
+    expect(text(tree.root)).toContain('Read-only example');
+    await click('Exit example');
+    expect(text(tree.root)).toContain('Would our tests catch the same bug today?');
   });
 
   it('isolates sample mode when entered during a pending live request or active Realtime subscription, ignoring late callbacks and returning cleanly to live data', async () => {
@@ -829,7 +853,7 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
     // Enter sample mode WHILE getDefenseMap is still pending
     bridge.invoke.mockClear();
     await click('Explore a complete example');
-    expect(text(tree.root)).toContain('Read-only example workspace');
+    expect(text(tree.root)).toContain('Read-only example');
     expect(text(tree.root)).toContain('EXAMPLE-BILL');
 
     // Late resolution of the pending live map MUST NOT overwrite sample mode or trigger calls
@@ -842,10 +866,11 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
 
     // Verify sample wording covers $60 totals, Refunds shipment B rejection, and no Observed credit on restoration
     await click('Compare runs');
+    await click('View recorded repair');
     const compareText = text(tree.root);
     expect(compareText).toContain('$30 + $30');
-    expect(compareText).toContain('without granting Observed credit');
-    await click('Callbacks');
+    expect(compareText).toContain('never grants Observed credit');
+    await click('Team requests');
     expect(text(tree.root)).toContain('conflicts with Refunds split shipments');
     expect(text(tree.root)).toContain('shipment B');
     expect(bridge.invoke).not.toHaveBeenCalled();
@@ -872,20 +897,21 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
       return [];
     };
     bridge.invoke.mockImplementation(liveHandlers);
-    await click('Exit example workspace');
+    await click('Exit example');
     expect(text(tree.root)).not.toContain('EXAMPLE-BILL');
     expect(bridge.invoke).toHaveBeenCalledWith('getDefenseMap', {
       projectId: 'TEST',
       windowDays: 90,
     });
 
-    // Enable live updates (attaches Realtime subscription)
+    // Enable live updates (attaches Realtime subscription -> Connected only after subscribe resolves)
     await click('Follow live updates');
     expect(bridge.realtime.subscribeGlobal).toHaveBeenCalledTimes(1);
+    expect(text(tree.root)).toContain('Live updates: Connected');
     expect(realtimeNotify).toBeTruthy();
 
-    // Switch to Quick start & privacy and enter sample mode -> MUST unsubscribe Realtime immediately
-    await click('Quick start & privacy');
+    // Switch to Setup & privacy and enter sample mode -> MUST unsubscribe Realtime immediately
+    await click('Setup & privacy');
     bridge.invoke.mockClear();
     await click('Explore a complete example');
     expect(unsubscribe).toHaveBeenCalledTimes(1);
@@ -905,9 +931,9 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
       }
       return liveHandlers(name);
     });
-    await click('Exit example workspace');
+    await click('Exit example');
     await click('Follow live updates');
-    await click('Quick start & privacy');
+    await click('Setup & privacy');
     bridge.realtime.subscribeGlobal.mockClear();
     bridge.invoke.mockClear();
     await click('Explore a complete example');
@@ -972,5 +998,382 @@ describe('Strategy enhancements: playground, trace mode, timeline, intelligence,
     bridge.invoke.mockResolvedValueOnce(map);
     await click('Try again');
     expect(text(tree.root)).toContain('Recorded close calls');
+  });
+});
+
+describe('P0 & P1 UI/UX regression checks', () => {
+  it('P0.1: keeps Inventory (SAMPLE-310) isolated from Payments, matches map and effectiveness totals (6), and blocks all live/router calls in sample mode', async () => {
+    await mount();
+    bridge.invoke.mockClear();
+    bridge.router.open.mockClear();
+    bridge.realtime.subscribeGlobal.mockClear();
+
+    await click('Setup & privacy');
+    await click('Explore a complete example');
+    bridge.invoke.mockClear();
+    bridge.router.open.mockClear();
+    bridge.realtime.subscribeGlobal.mockClear();
+
+    // Verify Defense Map shows 6 recorded close calls and matches Effectiveness (6)
+    expect(text(tree.root)).toContain('6');
+    await click('Protection effectiveness');
+    expect(text(tree.root)).toContain('6');
+    expect(text(tree.root)).toContain('distinct confirmed close calls');
+
+    // Open Payments -> verify Payments evidence
+    await click('Compare runs');
+    expect(text(tree.root)).toContain('A duplicate charge passed the tests');
+
+    // Return to map and switch back to Map diagram, then open Inventory reservation at Tests -> Tests (SAMPLE-310)
+    await click('← Back to map');
+    await click('Map');
+    const cells = tree.root.findAllByType('g').filter((node) => node.props['aria-label']);
+    const invCell = cells.find((c) =>
+      String(c.props['aria-label']).includes('Inventory reservation'),
+    );
+    expect(invCell).toBeDefined();
+    await act(async () => {
+      invCell!.props.onClick({ currentTarget: { focus: vi.fn() } });
+    });
+    expect(text(tree.root)).toContain('Inventory has a test, but no replay has verified it yet.');
+    // Sample cell drilldown issue refs are inert (no router.open button)
+    expect(text(tree.root)).toContain('Example item');
+    await click('Tests (SAMPLE-310)');
+
+    const invText = text(tree.root);
+    expect(invText).toContain('Inventory has a test, but no replay has verified it yet.');
+    expect(invText).toContain('tests.test_inventory::test_retry_deduplicates_reservation');
+    expect(invText).not.toContain('A duplicate charge passed the tests');
+    expect(invText).not.toContain('d4e5f6a');
+    expect(invText).not.toContain('Three-way fire drill');
+
+    // Opening the practice toggle uses the matching Inventory domain only
+    await click('Practice Inventory scenario');
+    expect(text(tree.root)).toContain('Can you make double stock deduction look correct?');
+    expect(text(tree.root)).not.toContain('Can you make a broken payment look correct?');
+
+    // Switch back to Payments via map -> Compare runs
+    await click('← Back to map');
+    await click('Compare runs');
+    expect(text(tree.root)).toContain('A duplicate charge passed the tests');
+
+    // Zero backend, router, or realtime calls during entire sample journey
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(bridge.router.open).not.toHaveBeenCalled();
+    expect(bridge.realtime.subscribeGlobal).not.toHaveBeenCalled();
+  });
+
+  it('P0.2: renders live CI-only investigation when recorded runs are empty, shows Ordinary build unknown, warns on stale challenge revision, and guards repair creation', async () => {
+    const ciOnlyInvestigation = {
+      holeId: hole.id,
+      challengeId: hole.challenge!.id,
+      challengeRevision: 99, // Deliberately mismatched against hole.challenge.revision (2)
+      areaName: 'payment-client',
+      faultVectorName: 'Retry idempotency',
+      currentStatus: 'protection_lost',
+      mechanism: 'assertion_weakened',
+      summary: 'A newer replay missed the original bug with all expected tests selected.',
+      revisions: [
+        {
+          id: 'rev-ci-1',
+          commitSha: 'ci_base_01',
+          recordedAt: '2026-12-01T10:00:00Z',
+          path: 'normal',
+          provenance: 'ci_confirmed',
+          challengeResult: 'pass',
+          normalBuildPassed: null,
+          originalOutcome: 'fail',
+          overcorrectionOutcome: 'fail',
+          correctedOutcome: 'pass',
+          testsSelected: ['tests/test_retry.py::test_dup'],
+          expectedTests: ['tests/test_retry.py::test_dup'],
+          missingTests: [],
+          explanation: 'Earlier baseline caught the duplicate capture.',
+        },
+        {
+          id: 'rev-ci-2',
+          commitSha: 'ci_weak_02',
+          recordedAt: '2026-12-02T10:00:00Z',
+          path: 'normal',
+          provenance: 'ci_confirmed',
+          challengeResult: 'miss',
+          normalBuildPassed: null,
+          originalOutcome: 'pass',
+          overcorrectionOutcome: 'fail',
+          correctedOutcome: 'pass',
+          testsSelected: ['tests/test_retry.py::test_dup'],
+          expectedTests: ['tests/test_retry.py::test_dup'],
+          missingTests: [],
+          explanation: 'Weakened assertion only checked total.',
+        },
+      ],
+      transitions: [
+        {
+          kind: 'lost',
+          fromCommit: 'ci_base_01',
+          toCommit: 'ci_weak_02',
+          mechanism: 'assertion_weakened',
+          summary: 'Protection lost on ci_weak_02.',
+          missingTests: [],
+        },
+      ],
+      recommendedAction: 'Strengthen the assertion to check operation identifiers.',
+      repairArtifactRef: null,
+    };
+
+    let resolveCreate!: (val: { holeId: string; issueKey: string; created: boolean }) => void;
+    bridge.invoke.mockImplementation((name: string) => {
+      if (name === 'getDefenseMap') return Promise.resolve(map);
+      if (name === 'getHole') return Promise.resolve({ ...hole, isDemo: false, artifactRef: null });
+      if (name === 'investigateProtectionLoss') return Promise.resolve(ciOnlyInvestigation);
+      if (name === 'getRecordedRuns') return Promise.resolve({ holeId: hole.id, runs: [] });
+      if (name === 'createRepairWorkItem') {
+        return new Promise((done) => {
+          resolveCreate = done;
+        });
+      }
+      return Promise.resolve([]);
+    });
+
+    await mount();
+    await click('Compare runs');
+
+    const out = text(tree.root);
+    // Renders investigation even though getRecordedRuns returned []
+    expect(out).toContain('Ordinary build unknown');
+    expect(out).toContain('challenge revision 99');
+    expect(out).toContain('restoring test discovery will not fix this');
+    // Does not invent a fake CCBILL-204 repair key when artifactRef & repairArtifactRef are null
+    expect(out).not.toContain('CCBILL-204');
+
+    // Requires explicit confirmation before creating repair issue and blocks duplicate clicks
+    await click('Create repair issue');
+    expect(bridge.invoke).not.toHaveBeenCalledWith('createRepairWorkItem', expect.anything());
+    expect(text(tree.root)).toContain('Confirm create repair issue');
+
+    const confirmBtn = findButton('Confirm create repair issue');
+    await act(async () => {
+      confirmBtn!.props.onClick();
+      confirmBtn!.props.onClick();
+    });
+    const createCalls = bridge.invoke.mock.calls.filter((c) => c[0] === 'createRepairWorkItem');
+    expect(createCalls).toHaveLength(1);
+
+    await act(async () => {
+      resolveCreate({ holeId: hole.id, issueKey: 'BILL-555', created: true });
+    });
+    expect(text(tree.root)).toContain('BILL-555');
+  });
+
+  it('P0.3: IntelligenceView requires explicit outcome & opt-in sharing, resets on success, retains failed edits, and shows Revalidation needed', async () => {
+    const depPayload = {
+      projectId: 'TEST',
+      graphAvailable: true,
+      graphFallbackNotice: null,
+      restrictedCount: 0,
+      hasDemoData: false,
+      nodes: [],
+      edges: [],
+      openWorkAtRisk: [],
+    };
+    const matrixPayload = {
+      challengeId: 'CH1',
+      challengeRevision: 2,
+      areaName: 'billing-retry',
+      isDemo: false,
+      teams: [{ projectId: 'TEST', teamLabel: 'Billing' }],
+      rows: [
+        {
+          exampleIndex: 0,
+          exampleLabel: 'Duplicate retry',
+          sequence: ['A', 'A'],
+          expected: ['A'],
+          cells: [],
+        },
+        {
+          exampleIndex: 1,
+          exampleLabel: 'Split shipment',
+          sequence: ['A', 'B'],
+          expected: ['A', 'B'],
+          cells: [],
+        },
+      ],
+    };
+    const driftPayload = [
+      {
+        id: 'DR_SUB',
+        sourceRef: 'confluence:page:9002',
+        pageTitle: 'Split policy',
+        pageVersion: 4,
+        challengeId: 'CH1',
+        holeId: 'H1',
+        projectId: 'TEST',
+        classification: 'substantive',
+        proposedSummary: 'Allow two captures for split shipments.',
+        proposedExamples: null,
+        status: 'pending_review',
+        reviewedBy: null,
+        reviewedAt: null,
+        createdAt: '2026-04-06T00:00:00Z',
+      },
+    ];
+
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === 'getDefenseMap') return map;
+      if (name === 'getDependencyIntelligence') return depPayload;
+      if (name === 'getCrossTeamVerificationMatrix') return matrixPayload;
+      if (name === 'getDecisionDriftEvents') return driftPayload;
+      if (name === 'recordTeamVerification') return { id: 'ver-1' };
+      if (name === 'reviewDecisionDrift') {
+        return {
+          driftId: 'DR_SUB',
+          status: 'revision_approved',
+          newChallengeRevision: 3,
+          revalidationQueued: false,
+        };
+      }
+      return [];
+    });
+
+    await mount();
+    await click('Changes at risk');
+
+    // Starts with Choose outcome... (Save disabled) and unchecked sharing
+    expect(findButton('Save for my team only')?.props.disabled).toBe(true);
+    const shareCheckbox = tree.root.findByProps({ type: 'checkbox' });
+    expect((shareCheckbox.props as unknown as { checked: boolean }).checked).toBe(false);
+
+    // Choose outcome and fail once -> edits preserved
+    const outcomeSelect = tree.root.findByProps({ id: 'cc-tv-outcome' });
+    await act(async () => {
+      outcomeSelect.props.onChange({ target: { value: 'passed' } });
+    });
+    bridge.invoke.mockRejectedValueOnce(new Error('network blip'));
+    await click('Save for my team only');
+    expect(text(tree.root)).toContain('Could not save team verification.');
+    expect((tree.root.findByProps({ id: 'cc-tv-outcome' }).props as unknown as { value: string }).value).toBe('passed');
+
+    // Retry succeeds with team-only payload (sharedApproved: false) and resets selection
+    await click('Save for my team only');
+    expect(bridge.invoke).toHaveBeenCalledWith(
+      'recordTeamVerification',
+      expect.objectContaining({ outcome: 'passed', sharedApproved: false }),
+    );
+    expect(text(tree.root)).toContain('Saved passed outcome for TEST only');
+    expect((tree.root.findByProps({ id: 'cc-tv-outcome' }).props as unknown as { value: string }).value).toBe('');
+
+    // Explicit opt-in sharing sends sharedApproved: true
+    await act(async () => {
+      tree.root.findByProps({ id: 'cc-tv-outcome' }).props.onChange({ target: { value: 'failed' } });
+      tree.root.findByProps({ type: 'checkbox' }).props.onChange({ target: { checked: true } });
+    });
+    await click('Save & share de-identified outcome');
+    expect(bridge.invoke).toHaveBeenCalledWith(
+      'recordTeamVerification',
+      expect.objectContaining({ outcome: 'failed', sharedApproved: true }),
+    );
+    expect(text(tree.root)).toContain('with de-identified cross-team sharing enabled');
+
+    // Policy drift approval announces Revalidation needed (not queued job)
+    await click('Approve revised challenge (revalidation needed)');
+    expect(text(tree.root)).toContain('Revalidation needed');
+    expect(text(tree.root)).not.toContain('queued revalidation');
+  });
+
+  it('P0.3: CallbacksView starts with Choose response, blocks Adopt on policy conflict without acknowledgment, previews Adapt, and clears unsent edits on project change', async () => {
+    const conflictInbox = structuredClone(inbox);
+    conflictInbox.callbacks[0]!.response = null;
+    conflictInbox.callbacks[0]!.responseText = null;
+    conflictInbox.callbacks[0]!.exposureCheck!.fit = {
+      verdict: 'conflicts',
+      explanation: 'One charge per order rejects valid second shipments.',
+      citations: [],
+      hiddenDueToPermissions: false,
+      openQuestion: null,
+    };
+
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === 'getCallbackInbox') return conflictInbox;
+      return [];
+    });
+
+    await mount(<CallbacksView projectId="CCREF" />);
+
+    // Starts with Choose response... (no Adopt preselected)
+    expect(findButton('Confirm & share back')?.props.disabled).toBe(true);
+    expect(text(tree.root)).toContain('Choose response…');
+
+    // Selecting Adopt on a conflict shows conflict warning and keeps submit disabled until acknowledged
+    const respSelect = tree.root.findAllByType('select')[0]!;
+    await act(async () => {
+      respSelect.props.onChange({ target: { value: 'adopt' } });
+    });
+    expect(text(tree.root)).toContain('Policy conflict detected:');
+    expect(findButton('Confirm & share back')?.props.disabled).toBe(true);
+
+    // Switching to Adapt previews contrast guidance and enables confirm once note is present
+    await act(async () => {
+      respSelect.props.onChange({ target: { value: 'adapt' } });
+    });
+    expect(text(tree.root)).toContain('What Adapt prepares (valid vs. invalid cases):');
+    const noteBox = tree.root.findByProps({
+      id: `note-${conflictInbox.callbacks[0]!.recipientId}`,
+    });
+    await act(async () => {
+      noteBox.props.onChange({ target: { value: 'Keep split shipments separate from retries.' } });
+    });
+    expect(findButton('Confirm & share back')?.props.disabled).not.toBe(true);
+
+    // Switching projectId clears unsent edits so they never leak across projects
+    await act(async () => {
+      (tree as unknown as { update: (el: React.ReactElement) => void }).update(
+        <CallbacksView projectId="OTHER" />,
+      );
+    });
+    expect(text(tree.root)).not.toContain('Keep split shipments separate from retries.');
+  });
+
+  it('P1.4 & P1.7: distinguishes empty window with Check last 180 days, supports Check project setup focus jump, and allows explicit Skip prediction in Blind mode', async () => {
+    const emptyWindowMap: MapModel = {
+      ...map,
+      windowDays: 30,
+      totals: {
+        ...map.totals,
+        recordedCloseCalls: 0,
+        escapes: 0,
+        openHoles: 0,
+      },
+      protectionLostCards: [],
+      cells: [],
+      lanes: [],
+      hasDemoData: false,
+    };
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === 'getDefenseMap') return emptyWindowMap;
+      if (name === 'getReadinessStatus') return { hasDemoData: false, hasRealRecords: false, capabilities: [] };
+      if (name === 'getPrivacyInspection') {
+        return {
+          viewerInTeam: true,
+          accessibleSourcesCount: 0,
+          restrictedSourcesCount: 0,
+          deidentifiedLessonsCount: 0,
+          viewerAccessSummary: 'Authorized viewer',
+          rows: [],
+        };
+      }
+      return [];
+    });
+
+    await mount();
+    expect(text(tree.root)).toContain('Check last 180 days');
+    await click('Check project setup');
+    expect(text(tree.root)).toContain('Project setup & integration readiness');
+
+    // Blind challenge explicit Skip prediction & diagnose path
+    await click('Protection gaps & exercise');
+    await click('Blind challenge mode');
+    await click('Skip prediction & diagnose');
+    expect(text(tree.root)).toContain('Skipped prediction');
+    expect(text(tree.root)).toContain('Evidence diagnosis:');
   });
 });

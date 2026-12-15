@@ -7,23 +7,40 @@ interface Props {
   model: MapModel;
   focusedVectorId: string | null;
   onFocusVector: (fvId: string | null) => void;
-  onSelectCell: (layerId: string, faultVectorId: string, origin: SVGElement) => void;
+  selectedCell?: { layerId: string; faultVectorId: string } | null;
+  tracedCloseCallId?: string;
+  onTraceCloseCall?: (id: string) => void;
+  onSelectCell: (layerId: string, faultVectorId: string, origin: HTMLElement | SVGElement) => void;
+  onJumpToDetails?: () => void;
 }
 
 export function describeCell(cell: MapCell, slice: MapSlice, laneName: string) {
   const location = laneName + ' at ' + slice.name;
   if (slice.isUsersSlice) return location + ', ' + cell.stopped + ' escapes';
+  const countText =
+    cell.reached === 0
+      ? '0 reached'
+      : `${cell.passed} slipped through (${cell.stopped} caught of ${cell.reached} reaching ${slice.name})`;
   return [
     location,
-    cell.passed + ' passed',
-    cell.stopped + ' stopped',
-    cell.reached + ' reached',
+    countText,
     ...(!cell.sized && cell.reached > 0 ? ['too few to size'] : []),
     cell.protectionStatus.replaceAll('_', ' '),
     cell.patchedCount + ' patched',
     cell.demonstratedCount + ' demonstrated',
     cell.observedCount + ' observed',
   ].join(', ');
+}
+
+export function cellSummaryWords(cell: MapCell): string[] {
+  const words: string[] = [];
+  if (cell.protectionStatus !== 'unverified') {
+    words.push(cell.protectionStatus.replaceAll('_', ' '));
+  }
+  if (cell.patchedCount > 0) words.push(`${cell.patchedCount} Patched`);
+  if (cell.demonstratedCount > 0) words.push(`${cell.demonstratedCount} Demonstrated`);
+  if (cell.observedCount > 0) words.push(`${cell.observedCount} Observed`);
+  return words.length > 0 ? words : ['Unverified'];
 }
 
 function statusTokenColor(status: ProtectionStatus): string {
@@ -41,13 +58,36 @@ function statusTokenColor(status: ProtectionStatus): string {
   }
 }
 
-export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectCell }: Props) {
+function statusBadgeClass(status: ProtectionStatus): string {
+  if (status === 'protection_lost') return 'cc-lozenge cc-lozenge-danger';
+  if (status === 'needs_recheck' || status === 'inconclusive') return 'cc-lozenge cc-lozenge-warning';
+  if (status === 'protected') return 'cc-lozenge cc-lozenge-success';
+  return 'cc-lozenge';
+}
+
+export function DefenseMapSvg({
+  model,
+  focusedVectorId,
+  onFocusVector,
+  selectedCell = null,
+  tracedCloseCallId: controlledTraceId,
+  onTraceCloseCall,
+  onSelectCell,
+  onJumpToDetails,
+}: Props) {
   const [hovered, setHovered] = useState<{
     cell: MapCell;
     slice: MapSlice;
     laneName: string;
   } | null>(null);
-  const [tracedCloseCallId, setTracedCloseCallId] = useState<string>('');
+  const [internalTraceId, setInternalTraceId] = useState<string>('');
+  const [showFullDiagramOnNarrow, setShowFullDiagramOnNarrow] = useState(false);
+
+  const tracedCloseCallId = controlledTraceId ?? internalTraceId;
+  const setTraceId = (id: string) => {
+    if (onTraceCloseCall) onTraceCloseCall(id);
+    else setInternalTraceId(id);
+  };
 
   const traceable = model.traceableCloseCalls ?? [];
   const traced = useMemo(
@@ -75,8 +115,8 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
       stoppedName,
       summary:
         passedNames.length > 0
-          ? `Passed ${passedNames.join(', ')} (open circle); stopped at ${stoppedName} (filled circle).`
-          : `Stopped immediately at ${stoppedName} (filled circle).`,
+          ? `Slipped past ${passedNames.join(', ')}; stopped at ${stoppedName}.`
+          : `Stopped immediately at ${stoppedName}.`,
     };
   }, [traced, tracedStepByLayer, model.slices]);
 
@@ -88,10 +128,28 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
     [model.lanes, focusedVectorId],
   );
 
+  const cellByKey = useMemo(() => {
+    const m = new Map<string, MapCell>();
+    for (const c of model.cells) {
+      m.set(`${c.layerId}:${c.faultVectorId}`, c);
+    }
+    return m;
+  }, [model.cells]);
+
+  const activeCellInfo = useMemo(() => {
+    if (hovered) return hovered;
+    if (!selectedCell) return null;
+    const cell = cellByKey.get(`${selectedCell.layerId}:${selectedCell.faultVectorId}`);
+    const slice = model.slices.find((s) => s.layerId === selectedCell.layerId);
+    const lane = model.lanes.find((l) => l.faultVectorId === selectedCell.faultVectorId);
+    if (!cell || !slice || !lane) return null;
+    return { cell, slice, laneName: lane.name };
+  }, [hovered, selectedCell, cellByKey, model.slices, model.lanes]);
+
   const leftLabelWidth = Math.max(178, ...model.lanes.map((lane) => lane.name.length * 7 + 14));
   const topHeaderHeight = 52;
-  const colWidth = Math.max(100, ...model.slices.map((slice) => slice.name.length * 7 + 10));
-  const rowHeight = 64;
+  const colWidth = Math.max(108, ...model.slices.map((slice) => slice.name.length * 7 + 18));
+  const rowHeight = 68;
   const width = leftLabelWidth + model.slices.length * colWidth + 24;
   const height = topHeaderHeight + Math.max(visibleLanes.length, 1) * rowHeight + 24;
 
@@ -100,9 +158,9 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
       scaleBand<string>()
         .domain(model.slices.map((s) => s.layerId))
         .range([leftLabelWidth, width - 24])
-        .paddingInner(0.24)
+        .paddingInner(0.22)
         .paddingOuter(0.08),
-    [model.slices, width],
+    [model.slices, width, leftLabelWidth],
   );
 
   const yScale = useMemo(
@@ -133,32 +191,25 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
     [yScale],
   );
 
-  const cellByKey = useMemo(() => {
-    const m = new Map<string, MapCell>();
-    for (const c of model.cells) {
-      m.set(`${c.layerId}:${c.faultVectorId}`, c);
-    }
-    return m;
-  }, [model.cells]);
-
   const sliceW = xScale.bandwidth();
   const laneH = yScale.bandwidth();
 
   return (
     <div>
-      <p className="cc-muted">
-        Read each row from left to right. A fraction shows how many cases passed a defense out of
-        those that reached it. Select a cell to inspect the records.
+      <p className="cc-muted" style={{ marginTop: 0 }}>
+        Read left to right. Each cell shows how many recorded issues slipped past that check versus
+        how many it caught. Select any cell to inspect its records and current safeguard status.
       </p>
+
       <div className="cc-row" style={{ marginBottom: 8 }}>
-        <span className="cc-muted">Focus lane:</span>
+        <span className="cc-muted">Filter by risk:</span>
         <button
           type="button"
           className={`cc-btn ${focusedVectorId === null ? 'cc-btn-primary' : ''}`}
           aria-pressed={focusedVectorId === null}
           onClick={() => onFocusVector(null)}
         >
-          All fault vectors
+          All risks
         </button>
         {model.lanes.map((lane) => (
           <button
@@ -192,12 +243,12 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
             value={tracedCloseCallId}
             onChange={(e) => {
               const id = e.target.value;
-              setTracedCloseCallId(id);
+              setTraceId(id);
               const found = traceable.find((c) => c.id === id);
               if (found?.faultVectorId) onFocusVector(found.faultVectorId);
             }}
           >
-            <option value="">Show all aggregated beams</option>
+            <option value="">Show all aggregated paths</option>
             {traceable.map((cc) => (
               <option key={cc.id} value={cc.id}>
                 {cc.occurredAt.slice(0, 10)} · {cc.faultVectorName ?? 'Close call'} —{' '}
@@ -210,7 +261,7 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
               type="button"
               className="cc-btn"
               onClick={() => {
-                setTracedCloseCallId('');
+                setTraceId('');
                 onFocusVector(null);
               }}
             >
@@ -229,7 +280,68 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
         </div>
       ) : null}
 
-      <div className="cc-svg-wrap">
+      {/* Narrow-viewport compact risk list — vertically readable with zero horizontal overflow */}
+      <div className="cc-narrow-only">
+        <div className="cc-toolbar" style={{ marginBottom: 8 }}>
+          <span className="cc-muted">Compact view by risk</span>
+          <button
+            type="button"
+            className="cc-btn"
+            aria-expanded={showFullDiagramOnNarrow}
+            onClick={() => setShowFullDiagramOnNarrow((v) => !v)}
+          >
+            {showFullDiagramOnNarrow ? 'Hide full diagram' : 'Show full diagram'}
+          </button>
+        </div>
+
+        <div className="cc-risk-list">
+          {visibleLanes.map((lane) => (
+            <div key={lane.faultVectorId} className="cc-risk-card">
+              <div className="cc-row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                <strong>{lane.name}</strong>
+                <span className="cc-muted">{lane.totalCount} recorded</span>
+              </div>
+              <div className="cc-risk-checks">
+                {model.slices.map((slice) => {
+                  const cell = cellByKey.get(`${slice.layerId}:${lane.faultVectorId}`);
+                  if (!cell || cell.reached === 0) return null;
+                  const isSel =
+                    selectedCell?.layerId === slice.layerId &&
+                    selectedCell?.faultVectorId === lane.faultVectorId;
+                  return (
+                    <button
+                      key={slice.layerId}
+                      type="button"
+                      className={`cc-risk-check-btn${isSel ? ' cc-risk-check-selected' : ''}`}
+                      aria-label={describeCell(cell, slice, lane.name)}
+                      onClick={(e) =>
+                        onSelectCell(slice.layerId, lane.faultVectorId, e.currentTarget)
+                      }
+                    >
+                      <span>
+                        <strong>{slice.name}:</strong>{' '}
+                        {slice.isUsersSlice
+                          ? `${cell.stopped} escapes`
+                          : cell.passed > 0
+                            ? `${cell.passed} slipped through (${cell.stopped} caught of ${cell.reached})`
+                            : `${cell.stopped} caught of ${cell.reached}`}
+                      </span>
+                      {!slice.isUsersSlice ? (
+                        <span className={statusBadgeClass(cell.protectionStatus)}>
+                          {cell.protectionStatus.replaceAll('_', ' ')}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Desktop SVG map (also optionally expandable on narrow widths) */}
+      <div className={showFullDiagramOnNarrow ? 'cc-svg-wrap' : 'cc-svg-wrap cc-desktop-map'}>
         <svg
           viewBox={`0 0 ${width} ${height}`}
           width={width}
@@ -238,11 +350,11 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
             display: 'block',
             width: '100%',
             height: 'auto',
-            minWidth: Math.ceil(width * 0.9),
+            minWidth: Math.ceil(width * 0.88),
             maxWidth: width,
           }}
           role="group"
-          aria-label="Defense map Swiss cheese view"
+          aria-label="Defense map diagram"
         >
           <defs>
             <pattern
@@ -280,7 +392,7 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                 >
                   {slice.isUsersSlice
                     ? `${slice.stoppedCount} escapes`
-                    : `${slice.stoppedCount} stopped`}
+                    : `${slice.stoppedCount} caught`}
                 </text>
               </g>
             );
@@ -309,17 +421,16 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                   strokeWidth={strokeW}
                   strokeLinecap="butt"
                 >
-                  <title>{`${beam.count} close calls passed through`}</title>
+                  <title>{`${beam.count} close calls slipped through`}</title>
                 </line>
               );
             })}
 
-          {/* Fault vector lane rows & cells */}
+          {/* Risk lane rows & cells */}
           {visibleLanes.map((lane) => {
             const y = yScale(lane.faultVectorId) ?? 0;
             return (
               <g key={lane.faultVectorId}>
-                {/* Lane label */}
                 <text
                   x={8}
                   y={y + laneH / 2 - 3}
@@ -333,7 +444,6 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                   {lane.totalCount} recorded
                 </text>
 
-                {/* Cells across slices */}
                 {model.slices.map((slice) => {
                   const x = xScale(slice.layerId) ?? 0;
                   const cell = cellByKey.get(`${slice.layerId}:${lane.faultVectorId}`);
@@ -353,6 +463,20 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                     Boolean(traced) &&
                     (traced?.faultVectorId !== lane.faultVectorId ||
                       (!traceOutcome || (traceOutcome !== 'passed' && traceOutcome !== 'stopped')));
+                  const isSelected =
+                    selectedCell?.layerId === slice.layerId &&
+                    selectedCell?.faultVectorId === lane.faultVectorId;
+
+                  const primaryLabel =
+                    cell.reached === 0
+                      ? '—'
+                      : isHatched
+                        ? 'too few to size'
+                        : slice.isUsersSlice
+                          ? `${cell.stopped}`
+                          : cell.passed > 0
+                            ? `${cell.passed} slipped`
+                            : `${cell.stopped} caught`;
 
                   return (
                     <g
@@ -361,6 +485,7 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                       opacity={isDimmedByTrace ? 0.35 : 1}
                       role="button"
                       tabIndex={0}
+                      aria-pressed={isSelected}
                       aria-label={describeCell(cell, slice, lane.name)}
                       onClick={(e) =>
                         onSelectCell(slice.layerId, lane.faultVectorId, e.currentTarget)
@@ -376,7 +501,6 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                       onMouseEnter={() => setHovered({ cell, slice, laneName: lane.name })}
                       onFocus={() => setHovered({ cell, slice, laneName: lane.name })}
                     >
-                      {/* Solid slice surface */}
                       <rect
                         x={x}
                         y={y}
@@ -391,14 +515,17 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                               : token('color.background.neutral')
                         }
                         stroke={
-                          cell.protectionStatus === 'protection_lost'
-                            ? token('color.border.danger')
-                            : token('color.border')
+                          isSelected
+                            ? token('color.border.focused')
+                            : cell.protectionStatus === 'protection_lost'
+                              ? token('color.border.danger')
+                              : token('color.border')
                         }
-                        strokeWidth={cell.protectionStatus === 'protection_lost' ? 2 : 1}
+                        strokeWidth={
+                          isSelected || cell.protectionStatus === 'protection_lost' ? 2 : 1
+                        }
                       />
 
-                      {/* Measured hole (surface opening proportional to holeShare) */}
                       {holeH > 0 ? (
                         <rect
                           x={x + 6}
@@ -412,7 +539,6 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                         />
                       ) : null}
 
-                      {/* Count / label inside cell */}
                       <text
                         x={x + sliceW / 2}
                         y={y + laneH / 2 + 4}
@@ -421,16 +547,9 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                         fontWeight="600"
                         fill={token('color.text')}
                       >
-                        {cell.reached === 0
-                          ? '—'
-                          : isHatched
-                            ? 'too few to size'
-                            : slice.isUsersSlice
-                              ? `${cell.stopped}`
-                              : `${cell.passed}/${cell.reached}`}
+                        {primaryLabel}
                       </text>
 
-                      {/* Protection status dot (top-left) */}
                       {cell.protectionStatus !== 'unverified' ? (
                         <circle
                           cx={x + 8}
@@ -440,7 +559,6 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                         />
                       ) : null}
 
-                      {/* Patched corner mark (top-right, drawn separately from hole) */}
                       {cell.patchedCount > 0 ? (
                         <polygon
                           points={`${x + sliceW - 12},${y} ${x + sliceW},${y} ${x + sliceW},${y + 12}`}
@@ -448,7 +566,6 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                         />
                       ) : null}
 
-                      {/* Demonstrated badge (bottom-right, separate from hole) */}
                       {cell.demonstratedCount > 0 ? (
                         <g transform={`translate(${x + sliceW - 14}, ${y + laneH - 14})`}>
                           <circle
@@ -470,7 +587,6 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                         </g>
                       ) : null}
 
-                      {/* Observed badge (bottom-left, separate from hole) */}
                       {cell.observedCount > 0 ? (
                         <g transform={`translate(${x + 2}, ${y + laneH - 14})`}>
                           <circle
@@ -492,7 +608,6 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
                         </g>
                       ) : null}
 
-                      {/* Single-close-call trace marker: open circle = passed, filled circle = stopped */}
                       {traceOutcome === 'passed' ? (
                         <circle
                           cx={x + sliceW / 2}
@@ -519,24 +634,34 @@ export function DefenseMapSvg({ model, focusedVectorId, onFocusVector, onSelectC
         </svg>
       </div>
 
-      {/* Live readout & legend */}
+      {/* Selected / focused cell word readout — never requires decoding tiny marks alone */}
       <div className="cc-toolbar" style={{ marginTop: 8, marginBottom: 0 }} aria-live="polite">
-        <div className="cc-muted">
-          {hovered
-            ? describeCell(hovered.cell, hovered.slice, hovered.laneName)
-            : 'Hover over or focus a cell for exact counts.'}
+        <div className="cc-row">
+          {activeCellInfo ? (
+            <>
+              <span>{describeCell(activeCellInfo.cell, activeCellInfo.slice, activeCellInfo.laneName)}</span>
+              {cellSummaryWords(activeCellInfo.cell).map((w) => (
+                <span key={w} className="cc-lozenge">
+                  {w}
+                </span>
+              ))}
+              {selectedCell && onJumpToDetails ? (
+                <button type="button" className="cc-btn" onClick={onJumpToDetails}>
+                  View selected details
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <span className="cc-muted">Select or focus any check to inspect exact counts and evidence.</span>
+          )}
         </div>
-        <div className="cc-row cc-muted">
-          <span>
-            Counts recorded close calls only. Silent catches by tests and CI are undercounted.
-          </span>
-          <span>Corner mark: Patched</span>
-          <span>D: Demonstrated</span>
-          <span>O: Observed</span>
-          <span>Open circle: passed defense</span>
-          <span>Filled circle: stopped by defense</span>
-          <span>Hatched: too few to size</span>
-        </div>
+        <details className="cc-disclosure-inline">
+          <summary className="cc-muted">Map key &amp; counting note</summary>
+          <div className="cc-muted" style={{ marginTop: 4 }}>
+            Counts recorded close calls only. Silent catches by tests and CI are undercounted. Blue
+            corner: Patched · D: Demonstrated · O: Observed · Hatched: too few to size.
+          </div>
+        </details>
       </div>
     </div>
   );

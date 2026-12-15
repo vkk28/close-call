@@ -6,7 +6,6 @@ import {
   getBlindChallengeCatalog,
   pickRandomBlindScenario,
 } from '@close-call/core/sample-exercise';
-import { ScrollTable } from './Feedback.js';
 
 const INTERPRETATION_OPTIONS = Object.keys(BLIND_INTERPRETATION_LABELS) as BlindInterpretation[];
 
@@ -14,6 +13,7 @@ export function BlindChallengePanel() {
   const catalog = useMemo(() => getBlindChallengeCatalog(), []);
   const [selectedId, setSelectedId] = useState<string>(catalog[0]!.id);
   const [prediction, setPrediction] = useState<BlindInterpretation | ''>('');
+  const [skippedPrediction, setSkippedPrediction] = useState(false);
   const [diagnosed, setDiagnosed] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [roundCounter, setRoundCounter] = useState(1);
@@ -32,41 +32,52 @@ export function BlindChallengePanel() {
   const selectScenario = (nextId: string) => {
     setSelectedId(nextId);
     setPrediction('');
+    setSkippedPrediction(false);
     setDiagnosed(false);
     setRevealed(false);
   };
 
-  const handleRandomCase = () => {
+  const handleNextCase = () => {
     const next = pickRandomBlindScenario(Date.now() + roundCounter * 31, selectedId);
     setRoundCounter((c) => c + 1);
     selectScenario(next.id);
   };
 
-  const handleReset = () => {
+  const handleDiagnoseWithPrediction = () => {
+    if (!prediction) return;
+    setSkippedPrediction(false);
+    setDiagnosed(true);
+  };
+
+  const handleSkipAndDiagnose = () => {
     setPrediction('');
-    setDiagnosed(false);
-    setRevealed(false);
+    setSkippedPrediction(true);
+    setDiagnosed(true);
   };
 
   const ev = scenario.observableEvidence;
-  const predictionMatched = Boolean(diagnosis && prediction && prediction === diagnosis.interpretation);
+  const predictionMatched = Boolean(
+    diagnosis && prediction && prediction === diagnosis.interpretation,
+  );
+
+  const currentStep = !diagnosed ? 1 : !revealed ? 2 : 3;
 
   return (
     <section className="cc-panel" aria-label="Blind challenge evidence diagnosis">
-      <div className="cc-toolbar">
+      <div className="cc-toolbar" style={{ marginBottom: 10 }}>
         <div>
           <h3 className="cc-section-title" style={{ marginBottom: 2 }}>
-            Blind challenge — Diagnose an unknown change from observable evidence
+            Blind challenge — Predict, diagnose, reveal
           </h3>
           <span className="cc-muted">
-            Choose a hidden approved case or draw a random one, make an ephemeral prediction, run
-            the evidence-only diagnosis, then reveal the hidden change.
+            Step {currentStep} of 3: Predict → Diagnose → Reveal → Next case. Your guess stays in
+            this tab.
           </span>
         </div>
         <span className="cc-lozenge cc-lozenge-info">{scenario.evidenceSourceLabel}</span>
       </div>
 
-      {/* Case picker + randomizer + reset */}
+      {/* Case picker + next case */}
       <div className="cc-row" style={{ marginBottom: 12 }}>
         <label htmlFor="cc-blind-case" className="cc-muted">
           Hidden case:
@@ -83,92 +94,80 @@ export function BlindChallengePanel() {
             </option>
           ))}
         </select>
-        <button type="button" className="cc-btn" onClick={handleRandomCase}>
-          Random blind case
-        </button>
-        <button type="button" className="cc-btn" onClick={handleReset}>
-          Reset round
+        <button type="button" className="cc-btn" onClick={handleNextCase}>
+          Next case
         </button>
       </div>
 
-      {/* Observable evidence ONLY (shown before reveal; zero scenario hints) */}
+      {/* Observable evidence ONLY (shown before reveal; compact list avoids narrow overflow) */}
       <div className="cc-banner" style={{ marginBottom: 12 }}>
-        <div className="cc-row" style={{ marginBottom: 6 }}>
-          <strong>Observed build &amp; replay signals (hidden change sealed)</strong>
-          <span className="cc-lozenge cc-lozenge-neutral">
-            Ordinary build: {ev.normalBuildPassed ? 'PASS' : 'FAIL'}
+        <div className="cc-row" style={{ marginBottom: 8 }}>
+          <strong>Observed signals (hidden change sealed)</strong>
+          <span className="cc-lozenge">
+            Ordinary build: {ev.normalBuildPassed ? 'Passed' : 'Failed'}
           </span>
-          <span className="cc-lozenge cc-lozenge-neutral">
+          <span className="cc-lozenge">
             Selected: {ev.selectedTests.length}/{ev.expectedTests.length} expected tests
           </span>
         </div>
-        <ScrollTable label="Observable blind challenge evidence">
-          <thead>
-            <tr>
-              <th>Signal</th>
-              <th>Observed value</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Ordinary build</td>
-              <td>{ev.normalBuildPassed ? 'Green (passed)' : 'Failed'}</td>
-            </tr>
-            <tr>
-              <td>Expected safeguard tests selected</td>
-              <td>
-                {ev.selectedTests.length} of {ev.expectedTests.length}
-                {ev.selectedTests.length > 0 ? ` (${ev.selectedTests.join(', ')})` : ' (none)'}
-              </td>
-            </tr>
-            <tr>
-              <td>Original defect variant</td>
-              <td>{ev.originalOutcome.toUpperCase()}</td>
-            </tr>
-            <tr>
-              <td>Overcorrection variant</td>
-              <td>{ev.overcorrectionOutcome.toUpperCase()}</td>
-            </tr>
-            <tr>
-              <td>Corrected baseline variant</td>
-              <td>{ev.correctedOutcome.toUpperCase()}</td>
-            </tr>
-            {ev.directOriginalOutcome ? (
-              <tr>
-                <td>Direct file run (original defect)</td>
-                <td>{ev.directOriginalOutcome.toUpperCase()}</td>
-              </tr>
-            ) : null}
-            <tr>
-              <td>Report &amp; patch integrity</td>
-              <td>
-                {ev.reportIncomplete
-                  ? 'Incomplete report'
-                  : ev.patchError
-                    ? 'Patch did not apply'
-                    : 'Complete report, patches applied'}
-              </td>
-            </tr>
-            <tr>
-              <td>Normative policy diff signal</td>
-              <td>{ev.specChangeClassification ?? 'none'}</td>
-            </tr>
-            <tr>
-              <td>Valid exception check on proposed fix</td>
-              <td>
-                {ev.proposedFixRejectedValidException
-                  ? 'Rejected documented legitimate exception'
-                  : 'Preserved legitimate exception'}
-              </td>
-            </tr>
-          </tbody>
-        </ScrollTable>
+
+        <dl className="cc-selection">
+          <dt>Original bug replayed</dt>
+          <dd>
+            <strong>
+              {ev.originalOutcome === 'fail' ? 'Bug caught (FAIL)' : 'Bug slipped through (PASS)'}
+            </strong>
+          </dd>
+          <dt>Broad fix replayed</dt>
+          <dd>
+            {ev.overcorrectionOutcome === 'fail'
+              ? 'Valid case protected (FAIL)'
+              : 'Over-broad fix slipped through (PASS)'}
+          </dd>
+          <dt>Corrected code replayed</dt>
+          <dd>{ev.correctedOutcome === 'pass' ? 'Passed' : 'Failed'}</dd>
+          {ev.directOriginalOutcome ? (
+            <>
+              <dt>Direct file run (original bug)</dt>
+              <dd>
+                {ev.directOriginalOutcome === 'fail'
+                  ? 'Bug caught directly (FAIL)'
+                  : 'Bug missed directly (PASS)'}
+              </dd>
+            </>
+          ) : null}
+          <dt>Report &amp; patch integrity</dt>
+          <dd>
+            {ev.reportIncomplete
+              ? 'Incomplete report'
+              : ev.patchError
+                ? 'Patch did not apply'
+                : 'Complete report, patches applied'}
+          </dd>
+          <dt>Policy diff signal</dt>
+          <dd>{ev.specChangeClassification ?? 'None'}</dd>
+          <dt>Valid exception check</dt>
+          <dd>
+            {ev.proposedFixRejectedValidException
+              ? 'Rejected documented legitimate exception'
+              : 'Preserved legitimate exception'}
+          </dd>
+        </dl>
+
+        {ev.selectedTests.length > 0 ? (
+          <details className="cc-disclosure" style={{ marginTop: 8 }}>
+            <summary>Exact selected test IDs ({ev.selectedTests.length})</summary>
+            <div className="cc-disclosure-body">
+              <code className="cc-mono-wrap">{ev.selectedTests.join(', ')}</code>
+            </div>
+          </details>
+        ) : null}
       </div>
 
-      {/* Step 1: Ephemeral user prediction */}
+      {/* Step 1: Prediction (frozen after diagnosis) */}
       <fieldset className="cc-fieldset" style={{ marginBottom: 12 }}>
         <legend className="cc-muted">
-          Step 1 (ephemeral, never stored): What is your prediction before diagnosis?
+          Step 1: What happened to protection? Your guess stays in this tab.
         </legend>
         <div className="cc-row">
           <label htmlFor="cc-blind-prediction" className="cc-muted">
@@ -177,6 +176,7 @@ export function BlindChallengePanel() {
           <select
             id="cc-blind-prediction"
             className="cc-select"
+            disabled={diagnosed}
             value={prediction}
             onChange={(e) => setPrediction(e.target.value as BlindInterpretation | '')}
           >
@@ -187,27 +187,43 @@ export function BlindChallengePanel() {
               </option>
             ))}
           </select>
+          {diagnosed ? (
+            <span className="cc-muted">
+              {skippedPrediction ? 'Skipped prediction for this round.' : 'Prediction locked.'}
+            </span>
+          ) : null}
         </div>
       </fieldset>
 
       {/* Step 2 & 3 actions */}
       <div className="cc-row" style={{ marginBottom: 12 }}>
-        <button
-          type="button"
-          className="cc-btn cc-btn-primary"
-          onClick={() => setDiagnosed(true)}
-        >
-          {diagnosed ? 'Replay diagnosis' : 'Diagnose from evidence'}
-        </button>
-        <button
-          type="button"
-          className="cc-btn"
-          aria-expanded={revealed}
-          disabled={!diagnosed}
-          onClick={() => setRevealed((r) => !r)}
-        >
-          {revealed ? 'Hide revealed change' : 'Reveal hidden change'}
-        </button>
+        {!diagnosed ? (
+          <>
+            <button
+              type="button"
+              className="cc-btn cc-btn-primary"
+              disabled={!prediction}
+              onClick={handleDiagnoseWithPrediction}
+            >
+              Diagnose from evidence
+            </button>
+            <button type="button" className="cc-btn" onClick={handleSkipAndDiagnose}>
+              Skip prediction &amp; diagnose
+            </button>
+          </>
+        ) : !revealed ? (
+          <button
+            type="button"
+            className="cc-btn cc-btn-primary"
+            onClick={() => setRevealed(true)}
+          >
+            Reveal hidden change
+          </button>
+        ) : (
+          <button type="button" className="cc-btn cc-btn-primary" onClick={handleNextCase}>
+            Start next blind case
+          </button>
+        )}
       </div>
 
       {/* Step 2: Evidence-only diagnosis */}

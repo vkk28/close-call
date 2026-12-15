@@ -6,6 +6,7 @@ import type { GetCellResponse, ProtectionStatus } from '@close-call/contracts';
 interface Props {
   cell: GetCellResponse | null;
   loading: boolean;
+  readOnlySample?: boolean;
   onClose: () => void;
   onOpenHole: (holeId: string) => void;
 }
@@ -18,7 +19,13 @@ function statusLozengeClass(status: ProtectionStatus): string {
   return 'cc-lozenge';
 }
 
-export function CellDrillDown({ cell, loading, onClose, onOpenHole }: Props) {
+export function CellDrillDown({
+  cell,
+  loading,
+  readOnlySample = false,
+  onClose,
+  onOpenHole,
+}: Props) {
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (cell) panel.current?.focus();
@@ -95,18 +102,22 @@ export function CellDrillDown({ cell, loading, onClose, onOpenHole }: Props) {
                   <div>{c.consequence}</div>
                   <div className="cc-muted">
                     {c.issueId && /^(?:[A-Z][A-Z0-9_]*-)?[0-9]+$/.test(c.issueId) ? (
-                      <button
-                        type="button"
-                        className="cc-btn"
-                        onClick={() =>
-                          void router.open('/browse/' + c.issueId).catch(() => undefined)
-                        }
-                      >
-                        Work item {c.issueId}
-                      </button>
+                      readOnlySample ? (
+                        <span className="cc-lozenge">Example item {c.issueId}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="cc-btn"
+                          onClick={() =>
+                            void router.open('/browse/' + c.issueId).catch(() => undefined)
+                          }
+                        >
+                          Work item {c.issueId}
+                        </button>
+                      )
                     ) : null}{' '}
                     {c.occurredAt.slice(0, 10)}
-                    {c.isDemo ? ' · Demo data' : ''}
+                    {c.isDemo ? (readOnlySample ? ' · Read-only sample' : ' · Demo data') : ''}
                   </div>
                 </td>
                 <td>

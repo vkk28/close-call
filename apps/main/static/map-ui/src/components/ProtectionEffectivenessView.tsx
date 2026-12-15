@@ -17,7 +17,7 @@ function statusBadgeClass(status: ProtectionStatus): string {
 }
 
 function sectionForAction(action: EffectivenessAction): HoleSection {
-  if (action === 'repair') return 'repair';
+  if (action === 'repair') return 'compare';
   if (action === 'revalidate' || action === 'verify') return 'compare';
   return 'detail';
 }
@@ -25,11 +25,13 @@ function sectionForAction(action: EffectivenessAction): HoleSection {
 export function ProtectionEffectivenessView({
   projectId,
   windowDays,
+  readOnlySample = false,
   overrideData,
   onOpenHole,
 }: {
   projectId: string | null;
   windowDays: number;
+  readOnlySample?: boolean;
   overrideData?: ProtectionEffectivenessResponse | null;
   onOpenHole: (holeId: string, section?: HoleSection) => void;
 }) {
@@ -60,17 +62,42 @@ export function ProtectionEffectivenessView({
   }
   if (!data) return null;
 
+  const urgentRow =
+    data.rows.find((r) => r.holeId && r.currentStatus === 'protection_lost') ??
+    data.rows.find((r) => r.holeId && r.currentStatus !== 'protected') ??
+    null;
+
   return (
     <section className="cc-panel" aria-label="Protection effectiveness follow-up">
       <div className="cc-toolbar" style={{ marginBottom: 8 }}>
         <div>
           <h3 className="cc-section-title" style={{ marginBottom: 2 }}>
-            What happened to the lessons we learned? ({data.windowDays} days)
+            Which fixes still need proof? ({data.windowDays} days)
           </h3>
-          <span className="cc-muted">{data.nonExclusiveNote}</span>
+          <span className="cc-muted">
+            Tracks confirmed near misses separately from safeguards, historical milestones, and
+            current protection state.
+          </span>
         </div>
         <div className="cc-row">
-          {data.hasDemoData ? <span className="cc-lozenge">Demo data</span> : null}
+          {urgentRow?.holeId ? (
+            <button
+              type="button"
+              className="cc-btn cc-btn-primary"
+              onClick={() =>
+                onOpenHole(urgentRow.holeId!, sectionForAction(urgentRow.recommendedAction))
+              }
+            >
+              {urgentRow.currentStatus === 'protection_lost'
+                ? 'Inspect lost protection'
+                : urgentRow.recommendedActionLabel}
+            </button>
+          ) : null}
+          {data.hasDemoData ? (
+            <span className="cc-lozenge">
+              {readOnlySample || Boolean(overrideData) ? 'Read-only example' : 'Demo data'}
+            </span>
+          ) : null}
           {!overrideData ? (
             <button type="button" className="cc-btn" onClick={req.retry}>
               Refresh
@@ -97,16 +124,29 @@ export function ProtectionEffectivenessView({
             <div className="cc-metric-label">
               <strong>{m.label}</strong>
               <div>Unit: {m.unit}</div>
-              <div>{m.note}</div>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Recurring patterns still relying solely on human review / operational catches */}
+      <details className="cc-disclosure" style={{ marginBottom: 12 }}>
+        <summary>How these counts and denominators are defined</summary>
+        <div className="cc-disclosure-body">
+          <p style={{ margin: '0 0 6px' }}>{data.nonExclusiveNote}</p>
+          <ul className="cc-list" style={{ margin: 0 }}>
+            {data.measures.map((m) => (
+              <li key={m.key}>
+                <strong>{m.label}</strong> ({m.unit}): {m.note}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </details>
+
+      {/* Recurring patterns still relying solely on human review */}
       {data.recurringHumanDependentPatterns.length > 0 ? (
         <div className="cc-banner cc-banner-warning" style={{ marginBottom: 12 }}>
-          <strong>Recurring patterns dependent on human intervention</strong>
+          <strong>Areas still caught only by human review (process focus, not blame)</strong>
           <ul className="cc-list" style={{ marginTop: 4 }}>
             {data.recurringHumanDependentPatterns.map((pat) => (
               <li key={`${pat.areaName}::${pat.faultVectorName}`}>
@@ -125,19 +165,19 @@ export function ProtectionEffectivenessView({
       {/* Actionable safeguard follow-up rows */}
       {data.rows.length === 0 ? (
         <p className="cc-muted">
-          No viewer-accessible safeguards or open defense gaps recorded in this {data.windowDays}-day
-          window.
+          No viewer-accessible safeguards or open protection gaps recorded in this{' '}
+          {data.windowDays}-day window.
         </p>
       ) : (
         <ScrollTable label="Safeguard follow-up status and actions">
           <thead>
             <tr>
-              <th>Area &amp; pattern</th>
+              <th>Area &amp; risk</th>
               <th>Safeguard</th>
               <th>Historical milestones</th>
               <th>Current state</th>
               <th>Open gap age</th>
-              <th>Action</th>
+              <th>Next step</th>
             </tr>
           </thead>
           <tbody>
@@ -149,9 +189,11 @@ export function ProtectionEffectivenessView({
                   <div className="cc-muted">{row.consequence}</div>
                 </td>
                 <td>
-                  <code>{row.safeguardIdentifier ?? 'No safeguard registered'}</code>
+                  <code className="cc-mono-wrap">
+                    {row.safeguardIdentifier ?? 'No safeguard registered'}
+                  </code>
                   {row.artifactRef ? (
-                    <div className="cc-muted">Artifact: {row.artifactRef}</div>
+                    <div className="cc-muted">Reference: {row.artifactRef}</div>
                   ) : null}
                 </td>
                 <td>

@@ -13,21 +13,17 @@ import { IntelligenceView } from './components/IntelligenceView.js';
 import { OnboardingAndPrivacyView, WelcomeHero } from './components/OnboardingAndPrivacyView.js';
 import { RetryNotice, ScrollTable } from './components/Feedback.js';
 import {
+  getSampleCaseBundle,
   getSampleCell,
   SAMPLE_CALLBACK_DRAFTS,
   SAMPLE_CALLBACK_INBOX,
   SAMPLE_DECISION_DRIFT,
   SAMPLE_DEPENDENCY_INTELLIGENCE,
   SAMPLE_EFFECTIVENESS,
-  SAMPLE_HOLE_INVENTORY_ID,
-  SAMPLE_HOLE_PAYMENT_ID,
-  SAMPLE_INVENTORY_HOLE,
   SAMPLE_MAP_MODEL,
-  SAMPLE_PAYMENT_HOLE,
   SAMPLE_PENDING_PAIRS,
   SAMPLE_PRIVACY,
   SAMPLE_READINESS,
-  SAMPLE_RECORDED_RUNS,
   SAMPLE_TIMELINE,
   SAMPLE_VERIFICATION_MATRIX,
   SAMPLE_WORKSPACE_PROJECT_ID,
@@ -35,12 +31,14 @@ import {
 
 const tabs = [
   ['map', 'Defense map'],
-  ['hole', 'Holes & exercise'],
-  ['callbacks', 'Callbacks'],
-  ['intelligence', 'Dependencies & drift'],
-  ['readiness', 'Quick start & privacy'],
+  ['hole', 'Protection gaps & exercise'],
+  ['callbacks', 'Team requests'],
+  ['intelligence', 'Changes at risk'],
+  ['readiness', 'Setup & privacy'],
 ] as const;
 type ActiveTab = (typeof tabs)[number][0];
+
+const VALID_JIRA_KEY = /^[A-Z][A-Z0-9_]*-[1-9]\d*$/;
 
 async function currentProject() {
   const { extension } = await view.getContext();
@@ -61,39 +59,70 @@ export function App() {
   const [viewMode, setViewMode] = useState<'svg' | 'table' | 'effectiveness'>('svg');
   const [windowDays, setWindowDays] = useState(90);
   const [focusedVectorId, setFocusedVectorId] = useState<string | null>(null);
+  const [tracedCloseCallId, setTracedCloseCallId] = useState<string>('');
   const [selection, setSelection] = useState<{ layerId: string; faultVectorId: string } | null>(
     null,
   );
   const [detail, setDetail] = useState<{ holeId: string; section: HoleSection } | null>(null);
+  const [returnToComparison, setReturnToComparison] = useState<{
+    holeId: string;
+    section: HoleSection;
+  } | null>(null);
   const [excludeCatcherKey, setExcludeCatcherKey] = useState('');
   const [liveSync, setLiveSync] = useState(false);
+  const [liveSyncState, setLiveSyncState] = useState<
+    'off' | 'connecting' | 'connected' | 'disconnected'
+  >('off');
   const [slowStartup, setSlowStartup] = useState(false);
+  const [focusReadinessToken, setFocusReadinessToken] = useState(0);
+
+  const savedBeforeSample = useRef<{
+    windowDays: number;
+    viewMode: 'svg' | 'table' | 'effectiveness';
+    tab: ActiveTab;
+  }>({ windowDays: 90, viewMode: 'svg', tab: 'map' });
+  const savedMapScrollY = useRef<number>(0);
   const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
   const lastCell = useRef<HTMLElement | SVGElement | null>(null);
+  const cellPanelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     void view.theme.enable().catch(() => undefined);
   }, []);
 
   const enterSampleWorkspace = () => {
+    savedBeforeSample.current = { windowDays, viewMode, tab };
     setWorkspaceMode('sample');
     setLiveSync(false);
+    setLiveSyncState('off');
     setSelection(null);
     setDetail(null);
+    setReturnToComparison(null);
     setExcludeCatcherKey('');
     setFocusedVectorId(null);
+    setTracedCloseCallId('');
     setViewMode('svg');
     setTab('map');
   };
 
-  const exitSampleWorkspace = () => {
+  const exitSampleWorkspace = (nextTab?: ActiveTab) => {
+    const prev = savedBeforeSample.current;
     setWorkspaceMode('live');
     setSelection(null);
     setDetail(null);
+    setReturnToComparison(null);
     setExcludeCatcherKey('');
     setFocusedVectorId(null);
-    setViewMode('svg');
-    setTab('map');
+    setTracedCloseCallId('');
+    setWindowDays(prev.windowDays);
+    setViewMode(prev.viewMode);
+    const targetTab = nextTab ?? 'map';
+    setTab(targetTab);
+    if (targetTab === 'readiness') {
+      setFocusReadinessToken((n) => n + 1);
+    } else {
+      tabButtons.current[tabs.findIndex(([id]) => id === targetTab)]?.focus();
+    }
   };
 
   // STRICT DATA-ACCESS BOUNDARY: In read-only sample mode, ZERO Forge resolvers or Realtime subscriptions execute.
@@ -113,17 +142,25 @@ export function App() {
     return () => clearTimeout(timer);
   }, [isSample, map.loading]);
 
-  // Optional Forge Realtime subscription (#1): strictly disabled in read-only sample mode.
+  // Optional Forge Realtime subscription: strictly disabled in sample mode; only shows Connected after subscribe succeeds.
   useEffect(() => {
-    if (isSample || !liveSync || !liveProjectId) return;
+    if (isSample || !liveSync || !liveProjectId) {
+      setLiveSyncState('off');
+      return;
+    }
     let disposed = false;
     let unsub: (() => Promise<void>) | null = null;
+    setLiveSyncState('connecting');
     void invokeResolver<{ channel: string; realtimeToken: string | null }>(
       'getProjectRealtimeToken',
       { projectId: liveProjectId },
     )
       .then((sub) => {
-        if (disposed || !sub.channel) return;
+        if (disposed) return;
+        if (!sub?.channel) {
+          setLiveSyncState('disconnected');
+          return;
+        }
         return realtime
           .subscribeGlobal(
             sub.channel,
@@ -133,11 +170,17 @@ export function App() {
             sub.realtimeToken ? { token: sub.realtimeToken } : undefined,
           )
           .then((handle) => {
-            if (disposed) void handle.unsubscribe().catch(() => undefined);
-            else unsub = () => handle.unsubscribe();
+            if (disposed) {
+              void handle.unsubscribe().catch(() => undefined);
+            } else {
+              unsub = () => handle.unsubscribe();
+              setLiveSyncState('connected');
+            }
           });
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!disposed) setLiveSyncState('disconnected');
+      });
     return () => {
       disposed = true;
       if (unsub) void unsub().catch(() => undefined);
@@ -169,7 +212,9 @@ export function App() {
       }),
     [liveProjectId, windowDays, excludeCatcherKey],
   );
-  const exposure = useRequest(!isSample && model?.viewerInTeam && excludeCatcherKey ? getExposure : null);
+  const exposure = useRequest(
+    !isSample && model?.viewerInTeam && excludeCatcherKey ? getExposure : null,
+  );
   const excludeView = isSample ? null : exposure.data;
 
   const handleSelectCell = (
@@ -183,75 +228,89 @@ export function App() {
 
   const activateTab = (next: ActiveTab) => {
     setTab(next);
+    if (next !== 'callbacks') setReturnToComparison(null);
     tabButtons.current[tabs.findIndex(([id]) => id === next)]?.focus();
   };
 
+  const openReadiness = () => {
+    setFocusReadinessToken((n) => n + 1);
+    setTab('readiness');
+  };
+
   const openHole = (holeId: string, section: HoleSection = 'detail') => {
+    if (typeof window !== 'undefined') savedMapScrollY.current = window.scrollY ?? 0;
     setDetail({ holeId, section });
+    setReturnToComparison(null);
     activateTab('hole');
+  };
+
+  const returnToMapFromHole = () => {
+    activateTab('map');
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo(0, savedMapScrollY.current);
+    }
+    lastCell.current?.focus();
+  };
+
+  const openRefundsFromComparison = () => {
+    if (detail) {
+      setReturnToComparison(detail);
+    }
+    setTab('callbacks');
   };
 
   const refreshMap = () => {
     setSelection(null);
     setExcludeCatcherKey('');
     setFocusedVectorId(null);
+    setTracedCloseCallId('');
     if (!isSample) map.retry();
   };
 
-  const sampleHoleForDetail =
-    detail?.holeId === SAMPLE_HOLE_INVENTORY_ID
-      ? SAMPLE_INVENTORY_HOLE
-      : detail?.holeId === SAMPLE_HOLE_PAYMENT_ID
-        ? SAMPLE_PAYMENT_HOLE
-        : detail?.holeId
-          ? SAMPLE_PAYMENT_HOLE
-          : null;
+  // Strictly match selected sample hole by ID — never silently fall back to Payments.
+  const sampleBundle = isSample && detail?.holeId ? getSampleCaseBundle(detail.holeId) : null;
+
+  const isEmptyProject = Boolean(
+    model && model.totals.recordedCloseCalls === 0 && model.totals.escapes === 0,
+  );
+  const visibleTableLanes = model
+    ? focusedVectorId
+      ? model.lanes.filter((l) => l.faultVectorId === focusedVectorId)
+      : model.lanes
+    : [];
 
   return (
     <main className="cc-page">
       {isSample ? (
         <div
           role="region"
-          aria-label="Read-only example workspace notice"
-          className="cc-banner"
-          style={{ marginBottom: 12 }}
+          aria-label="Read-only example notice"
+          className="cc-sample-bar"
         >
-          <div className="cc-toolbar" style={{ marginBottom: 0 }}>
-            <div className="cc-row">
-              <span className="cc-lozenge cc-lozenge-info">Read-only example workspace</span>
-              <span>
-                Exploring isolated sample fixtures with zero project provisioning, SQL writes, LLM
-                calls, or external requests. Sample counts never appear in live reporting.
-              </span>
-            </div>
-            <button
-              type="button"
-              className="cc-btn cc-btn-primary"
-              onClick={exitSampleWorkspace}
-            >
-              Exit example workspace
-            </button>
+          <div className="cc-row">
+            <span className="cc-lozenge cc-lozenge-info">Read-only example</span>
+            <span>Practice here without changing your project.</span>
           </div>
+          <button
+            type="button"
+            className="cc-btn cc-btn-primary"
+            onClick={() => exitSampleWorkspace('map')}
+          >
+            Exit example
+          </button>
         </div>
       ) : null}
 
       <header className="cc-header">
-        <div>
+        <div className="cc-row">
           <h1 className="cc-title">
-            Close Call{projectId ? ' — ' + projectId : ''}
+            Close Call{projectId ? ' / ' + projectId : ''}
           </h1>
-          <p className="cc-subtitle">
-            Recorded near misses, defense holes, and whether today&apos;s build still catches them.
-          </p>
+          {model?.hasDemoData && !isSample ? <span className="cc-lozenge">Demo data</span> : null}
         </div>
-        {tab === 'map' && projectId ? (
-          <div className="cc-row">
-            {model?.hasDemoData ? (
-              <span className="cc-lozenge">
-                {isSample ? 'Read-only sample' : 'Demo data'}
-              </span>
-            ) : null}
-            {!isSample ? (
+        <div className="cc-row">
+          {tab === 'map' && projectId && model && !isEmptyProject ? (
+            !isSample ? (
               <>
                 <select
                   className="cc-select"
@@ -261,6 +320,7 @@ export function App() {
                     setWindowDays(Number(e.target.value));
                     setSelection(null);
                     setFocusedVectorId(null);
+                    setTracedCloseCallId('');
                     setExcludeCatcherKey('');
                   }}
                 >
@@ -270,60 +330,76 @@ export function App() {
                 </select>
                 <button
                   type="button"
-                  className={`cc-btn ${liveSync ? 'cc-btn-primary' : ''}`}
+                  className={`cc-btn ${liveSyncState === 'connected' ? 'cc-btn-primary' : ''}`}
                   aria-pressed={liveSync}
                   onClick={() => setLiveSync((v) => !v)}
                 >
-                  {liveSync ? 'Live updates on' : 'Follow live updates'}
+                  {liveSyncState === 'connected'
+                    ? 'Live updates: Connected'
+                    : liveSyncState === 'connecting'
+                      ? 'Connecting updates...'
+                      : liveSyncState === 'disconnected'
+                        ? 'Live updates unavailable'
+                        : 'Follow live updates'}
                 </button>
                 <button type="button" className="cc-btn" disabled={map.loading} onClick={refreshMap}>
-                  Refresh map
+                  Refresh
                 </button>
               </>
             ) : (
-              <span className="cc-muted">90-day isolated snapshot (read-only)</span>
-            )}
-          </div>
-        ) : null}
+              <span className="cc-muted">90-day example snapshot</span>
+            )
+          ) : (
+            <button type="button" className="cc-btn" onClick={openReadiness}>
+              Setup &amp; privacy
+            </button>
+          )}
+        </div>
       </header>
 
-      <nav className="cc-tabs" role="tablist" aria-label="Close Call project views">
-        {tabs.map(([id, title], index) => (
-          <button
-            key={id}
-            ref={(node) => {
-              tabButtons.current[index] = node;
-            }}
-            type="button"
-            role="tab"
-            className="cc-tab"
-            id={'tab-' + id}
-            aria-controls={'panel-' + id}
-            tabIndex={tab === id ? 0 : -1}
-            aria-selected={tab === id}
-            onClick={() => setTab(id)}
-            onKeyDown={(event) => {
-              const next = {
-                ArrowRight: (index + 1) % tabs.length,
-                ArrowLeft: (index + tabs.length - 1) % tabs.length,
-                Home: 0,
-                End: tabs.length - 1,
-              }[event.key];
-              if (next === undefined) return;
-              event.preventDefault();
-              activateTab(tabs[next]![0]);
-            }}
-          >
-            {title}
-          </button>
-        ))}
+      {/* Primary project navigation (accessible tabs with arrow keys + compact narrow select) */}
+      <nav className="cc-tabs-wrap" aria-label="Close Call project views">
+        <div className="cc-tabs" role="tablist" aria-label="Close Call project views">
+          {tabs.map(([id, title], index) => (
+            <button
+              key={id}
+              ref={(node) => {
+                tabButtons.current[index] = node;
+              }}
+              type="button"
+              role="tab"
+              className="cc-tab"
+              id={'tab-' + id}
+              aria-controls={'panel-' + id}
+              tabIndex={tab === id ? 0 : -1}
+              aria-selected={tab === id}
+              onClick={() => {
+                if (id === 'readiness') openReadiness();
+                else activateTab(id);
+              }}
+              onKeyDown={(event) => {
+                const next = {
+                  ArrowRight: (index + 1) % tabs.length,
+                  ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                  Home: 0,
+                  End: tabs.length - 1,
+                }[event.key];
+                if (next === undefined) return;
+                event.preventDefault();
+                activateTab(tabs[next]![0]);
+              }}
+            >
+              {title}
+            </button>
+          ))}
+        </div>
       </nav>
 
       {!isSample && tab !== 'hole' && context.failed ? (
         <>
           <RetryNotice retry={context.retry}>
-            Open Close Call from a Jira project to load its records. You can still try a challenge
-            or explore the complete read-only example workspace below.
+            Open Close Call from a Jira project to load its records. You can still explore the
+            read-only example or try a challenge below.
           </RetryNotice>
           <WelcomeHero
             onTryChallenge={() => {
@@ -331,7 +407,7 @@ export function App() {
               activateTab('hole');
             }}
             onExploreExample={enterSampleWorkspace}
-            onOpenReadiness={() => activateTab('readiness')}
+            onOpenReadiness={openReadiness}
           />
         </>
       ) : null}
@@ -349,17 +425,22 @@ export function App() {
                   <div className="cc-banner">
                     <div className="cc-toolbar" style={{ marginBottom: 0 }}>
                       <span>
-                        Still finishing first-time setup or loading project records. On a fresh
-                        installation, database initialization can take up to 30 seconds — you can
-                        wait, retry, or open the read-only example workspace immediately.
+                        Still finishing first-time setup or loading project records (up to 30
+                        seconds on a fresh installation). You can wait, refresh now, or explore the
+                        read-only example immediately.
                       </span>
-                      <button
-                        type="button"
-                        className="cc-btn"
-                        onClick={enterSampleWorkspace}
-                      >
-                        Explore a complete example
-                      </button>
+                      <div className="cc-row">
+                        <button
+                          type="button"
+                          className="cc-btn cc-btn-primary"
+                          onClick={enterSampleWorkspace}
+                        >
+                          Explore a complete example
+                        </button>
+                        <button type="button" className="cc-btn" onClick={map.retry}>
+                          Refresh now
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ) : null}
@@ -378,76 +459,132 @@ export function App() {
                     activateTab('hole');
                   }}
                   onExploreExample={enterSampleWorkspace}
-                  onOpenReadiness={() => activateTab('readiness')}
+                  onOpenReadiness={openReadiness}
                 />
               </>
             ) : null}
 
-            {model ? (
+            {model && isEmptyProject ? (
               <>
-                {/* Protection lost cards (prominent, above map) */}
-                {model.protectionLostCards.map((card) => (
-                  <div key={card.safeguardId} className="cc-panel">
-                    <div className="cc-banner cc-banner-danger" style={{ marginBottom: 8 }}>
-                      <div className="cc-row" style={{ marginBottom: 4 }}>
-                        <strong>{card.headline}</strong>
-                        {card.isDemo ? (
-                          <span className="cc-lozenge">
-                            {isSample ? 'Read-only sample' : 'Demo data'}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div>
-                        {card.selectionDiff.missing.length > 0 &&
-                        card.selectionDiff.expected.length > 0
-                          ? `The normal build skipped ${card.selectionDiff.missing.length} of ${card.selectionDiff.expected.length} expected tests. Compare runs to see which checks disappeared.`
-                          : card.reason}
-                      </div>
-                      <div className="cc-muted" style={{ marginTop: 4 }}>
-                        Last passing check {card.lastPassAt?.slice(0, 10) ?? '—'} · First observed
-                        miss {card.firstMissAt?.slice(0, 10) ?? '—'}
-                      </div>
-                    </div>
-                    <div className="cc-row">
-                      <button
-                        type="button"
-                        className="cc-btn cc-btn-primary"
-                        onClick={() => openHole(card.holeId, 'compare')}
-                      >
-                        Compare runs
-                      </button>
-                      <button
-                        type="button"
-                        className="cc-btn"
-                        onClick={() => openHole(card.holeId, 'repair')}
-                      >
-                        Open repair
-                      </button>
-                      <button
-                        type="button"
-                        className="cc-btn"
-                        onClick={() => openHole(card.holeId, 'replay')}
-                      >
-                        Replay after repair
-                      </button>
-                    </div>
+                {/* Real start screen for an empty project: primary action visible immediately above the fold */}
+                <WelcomeHero
+                  onTryChallenge={() => {
+                    setDetail(null);
+                    activateTab('hole');
+                  }}
+                  onExploreExample={enterSampleWorkspace}
+                  onOpenReadiness={openReadiness}
+                />
+
+                {model.restrictedCount > 0 ? (
+                  <div className="cc-banner" role="status">
+                    {model.restrictedCount === 1
+                      ? '1 close call from a restricted source'
+                      : `${model.restrictedCount} close calls from restricted sources`}
+                    . No viewer-accessible close calls are recorded in this {model.windowDays}-day
+                    window.
                   </div>
-                ))}
+                ) : (
+                  <div className="cc-row cc-muted" style={{ marginBottom: 12 }}>
+                    <span>No close calls recorded in {projectId} over the last {model.windowDays} days.</span>
+                    {!isSample && windowDays < 180 ? (
+                      <button
+                        type="button"
+                        className="cc-btn"
+                        onClick={() => setWindowDays(180)}
+                      >
+                        Check last 180 days
+                      </button>
+                    ) : null}
+                  </div>
+                )}
 
                 {model.notices.includes('budget_exhausted') ? (
                   <div className="cc-banner cc-banner-warning">
                     Daily AI allowance reached. New suggestions use detection rules.
                   </div>
                 ) : null}
+
                 {model.notices.includes('graph_unavailable') ? (
-                  <div className="cc-banner cc-banner-warning">
-                    Couldn&apos;t check the Teamwork Graph; used Jira data.
+                  <p className="cc-muted" style={{ marginTop: 4 }}>
+                    Integration note: Couldn&apos;t check the Teamwork Graph; used Jira data.
+                  </p>
+                ) : null}
+              </>
+            ) : model ? (
+              <>
+                {/* Live sync disconnected recovery notice */}
+                {!isSample && liveSyncState === 'disconnected' ? (
+                  <div className="cc-banner cc-banner-warning" role="status">
+                    <div className="cc-toolbar" style={{ marginBottom: 0 }}>
+                      <span>Live updates could not connect. Refresh manually to load changes.</span>
+                      <button type="button" className="cc-btn" onClick={refreshMap}>
+                        Refresh now
+                      </button>
+                    </div>
                   </div>
                 ) : null}
-                {model.notices.includes('not_enough_data') ? (
-                  <div className="cc-banner">
-                    Not enough data yet ({model.totals.recordedCloseCalls} recorded close calls).
-                    Showing raw counts instead of percentages.
+
+                {/* Protection lost cards (highest priority, above supporting metrics) */}
+                {model.protectionLostCards.map((card) => {
+                  const hasLiveJiraRepair = Boolean(
+                    !isSample && card.repairArtifactRef && VALID_JIRA_KEY.test(card.repairArtifactRef),
+                  );
+                  return (
+                    <div key={card.safeguardId} className="cc-panel">
+                      <div className="cc-banner cc-banner-danger" style={{ marginBottom: 8 }}>
+                        <div className="cc-row" style={{ marginBottom: 4 }}>
+                          <strong>{card.headline}</strong>
+                          {card.isDemo ? (
+                            <span className="cc-lozenge">
+                              {isSample ? 'Read-only example' : 'Demo data'}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div>
+                          {card.selectionDiff.missing.length > 0 &&
+                          card.selectionDiff.expected.length > 0
+                            ? `Only ${card.selectionDiff.selected.length} of ${card.selectionDiff.expected.length} expected tests ran in the normal build. Compare runs to see which checks disappeared.`
+                            : card.reason}
+                        </div>
+                        <div className="cc-muted" style={{ marginTop: 4 }}>
+                          Last passing check {card.lastPassAt?.slice(0, 10) ?? '—'} · First observed
+                          miss {card.firstMissAt?.slice(0, 10) ?? '—'}
+                        </div>
+                      </div>
+                      <div className="cc-row">
+                        <button
+                          type="button"
+                          className="cc-btn cc-btn-primary"
+                          onClick={() => openHole(card.holeId, 'compare')}
+                        >
+                          Compare runs
+                        </button>
+                        <button
+                          type="button"
+                          className="cc-btn"
+                          onClick={() => openHole(card.holeId, 'repair')}
+                        >
+                          {hasLiveJiraRepair ? 'Open repair' : 'Review repair steps'}
+                        </button>
+                        <button
+                          type="button"
+                          className="cc-btn"
+                          onClick={() => openHole(card.holeId, 'replay')}
+                        >
+                          {isSample || card.isDemo
+                            ? 'View recorded repair'
+                            : 'How to rerun in Bitbucket'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Required notices (concise, contextual) */}
+                {model.notices.includes('budget_exhausted') ? (
+                  <div className="cc-banner cc-banner-warning">
+                    Daily AI allowance reached. New suggestions use detection rules.
                   </div>
                 ) : null}
                 {model.restrictedCount > 0 ? (
@@ -466,12 +603,12 @@ export function App() {
                   </div>
                   <div className="cc-metric">
                     <div className="cc-metric-value">{model.totals.escapes}</div>
-                    <div className="cc-metric-label">Escapes (incidents & customer bugs)</div>
+                    <div className="cc-metric-label">Escapes (incidents &amp; customer bugs)</div>
                   </div>
                   <div className="cc-metric">
                     <div className="cc-metric-value">{model.totals.openHoles}</div>
                     <div className="cc-metric-label">
-                      Open holes ({model.totals.holesByLabel.patched} Patched ·{' '}
+                      Protection gaps ({model.totals.holesByLabel.patched} Patched ·{' '}
                       {model.totals.holesByLabel.demonstrated} Demonstrated ·{' '}
                       {model.totals.holesByLabel.observed} Observed)
                     </div>
@@ -497,7 +634,22 @@ export function App() {
                   ) : null}
                 </div>
 
-                {/* View toggle */}
+                {model.notices.includes('not_enough_data') ||
+                model.notices.includes('graph_unavailable') ? (
+                  <div className="cc-muted" style={{ marginBottom: 12 }}>
+                    {model.notices.includes('not_enough_data') ? (
+                      <div>
+                        Not enough data yet ({model.totals.recordedCloseCalls} recorded close
+                        calls): showing raw counts instead of percentages.
+                      </div>
+                    ) : null}
+                    {model.notices.includes('graph_unavailable') ? (
+                      <div>Couldn&apos;t check the Teamwork Graph; used Jira data.</div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {/* Map / Table / Effectiveness panel */}
                 <div className="cc-panel">
                   <div className="cc-toolbar">
                     <h2 className="cc-section-title" style={{ marginBottom: 0 }}>
@@ -510,7 +662,7 @@ export function App() {
                         aria-pressed={viewMode === 'svg'}
                         onClick={() => setViewMode('svg')}
                       >
-                        Swiss cheese view
+                        Map
                       </button>
                       <button
                         type="button"
@@ -531,104 +683,149 @@ export function App() {
                     </div>
                   </div>
 
-                  {model.totals.recordedCloseCalls === 0 && model.totals.escapes === 0 ? (
-                    <WelcomeHero
-                      onTryChallenge={() => {
-                        setDetail(null);
-                        activateTab('hole');
-                      }}
-                      onExploreExample={enterSampleWorkspace}
-                      onOpenReadiness={() => activateTab('readiness')}
-                    />
-                  ) : viewMode === 'svg' ? (
+                  {viewMode === 'svg' ? (
                     <DefenseMapSvg
                       model={model}
                       focusedVectorId={focusedVectorId}
                       onFocusVector={setFocusedVectorId}
+                      selectedCell={selection}
+                      tracedCloseCallId={tracedCloseCallId}
+                      onTraceCloseCall={setTracedCloseCallId}
                       onSelectCell={handleSelectCell}
+                      onJumpToDetails={() => {
+                        if (cellPanelRef.current && typeof cellPanelRef.current.scrollIntoView === 'function') {
+                          cellPanelRef.current.scrollIntoView({ block: 'start' });
+                        }
+                      }}
                     />
                   ) : viewMode === 'effectiveness' ? (
                     <ProtectionEffectivenessView
                       projectId={projectId ?? null}
                       windowDays={windowDays}
+                      readOnlySample={isSample}
                       overrideData={isSample ? SAMPLE_EFFECTIVENESS : null}
                       onOpenHole={openHole}
                     />
                   ) : (
-                    <ScrollTable label="Defense map, passed / reached and current protection">
-                      <thead>
-                        <tr>
-                          <th>Fault vector</th>
-                          {model.slices.map((s) => (
-                            <th key={s.layerId}>{s.name}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
+                    <div>
+                      <div className="cc-row" style={{ marginBottom: 8 }}>
+                        <span className="cc-muted">Filter by risk:</span>
+                        <button
+                          type="button"
+                          className={`cc-btn ${focusedVectorId === null ? 'cc-btn-primary' : ''}`}
+                          aria-pressed={focusedVectorId === null}
+                          onClick={() => setFocusedVectorId(null)}
+                        >
+                          All risks
+                        </button>
                         {model.lanes.map((lane) => (
-                          <tr key={lane.faultVectorId}>
-                            <th scope="row">{lane.name}</th>
-                            {model.slices.map((s) => {
-                              const c = model.cells.find(
-                                (x) =>
-                                  x.layerId === s.layerId && x.faultVectorId === lane.faultVectorId,
-                              );
-                              if (!c || c.reached === 0) return <td key={s.layerId}>—</td>;
-                              return (
-                                <td key={s.layerId}>
-                                  <button
-                                    type="button"
-                                    className="cc-btn"
-                                    aria-label={describeCell(c, s, lane.name)}
-                                    onClick={(event) =>
-                                      handleSelectCell(
-                                        s.layerId,
-                                        lane.faultVectorId,
-                                        event.currentTarget,
-                                      )
-                                    }
-                                  >
-                                    {s.isUsersSlice
-                                      ? `${c.stopped} escapes`
-                                      : `${c.passed}/${c.reached}${c.sized ? '' : ' (too few to size)'}`}
-                                    {!s.isUsersSlice ? (
-                                      <span className="cc-cell-status">
-                                        {c.protectionStatus.replaceAll('_', ' ')}
-                                      </span>
-                                    ) : null}
-                                  </button>
-                                </td>
-                              );
-                            })}
-                          </tr>
+                          <button
+                            key={lane.faultVectorId}
+                            type="button"
+                            className={`cc-btn ${focusedVectorId === lane.faultVectorId ? 'cc-btn-primary' : ''}`}
+                            aria-pressed={focusedVectorId === lane.faultVectorId}
+                            onClick={() =>
+                              setFocusedVectorId(
+                                focusedVectorId === lane.faultVectorId ? null : lane.faultVectorId,
+                              )
+                            }
+                          >
+                            {lane.name} ({lane.totalCount})
+                          </button>
                         ))}
-                      </tbody>
-                    </ScrollTable>
+                      </div>
+                      <ScrollTable label="Defense map table: slipped through vs caught and current protection">
+                        <thead>
+                          <tr>
+                            <th>Risk type</th>
+                            {model.slices.map((s) => (
+                              <th key={s.layerId}>{s.name}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {visibleTableLanes.map((lane) => (
+                            <tr key={lane.faultVectorId}>
+                              <th scope="row">{lane.name}</th>
+                              {model.slices.map((s) => {
+                                const c = model.cells.find(
+                                  (x) =>
+                                    x.layerId === s.layerId &&
+                                    x.faultVectorId === lane.faultVectorId,
+                                );
+                                if (!c || c.reached === 0) return <td key={s.layerId}>—</td>;
+                                return (
+                                  <td key={s.layerId}>
+                                    <button
+                                      type="button"
+                                      className="cc-btn"
+                                      aria-label={describeCell(c, s, lane.name)}
+                                      onClick={(event) =>
+                                        handleSelectCell(
+                                          s.layerId,
+                                          lane.faultVectorId,
+                                          event.currentTarget,
+                                        )
+                                      }
+                                    >
+                                      {s.isUsersSlice
+                                        ? `${c.stopped} escapes`
+                                        : c.passed > 0
+                                          ? `${c.passed} slipped (${c.stopped} caught of ${c.reached})${c.sized ? '' : ' · too few to size'}`
+                                          : `${c.stopped} caught of ${c.reached}${c.sized ? '' : ' · too few to size'}`}
+                                      {!s.isUsersSlice ? (
+                                        <span className="cc-cell-status">
+                                          {c.protectionStatus.replaceAll('_', ' ')}
+                                        </span>
+                                      ) : null}
+                                    </button>
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </ScrollTable>
+                    </div>
                   )}
                 </div>
 
                 {/* Cell drill-down panel */}
-                {!isSample && cellReq.failed ? (
-                  <RetryNotice retry={cellReq.retry}>Could not load this cell.</RetryNotice>
-                ) : null}
-                <CellDrillDown
-                  cell={cellData}
-                  loading={!isSample && cellReq.loading}
-                  onClose={() => {
-                    setSelection(null);
-                    lastCell.current?.focus();
-                  }}
-                  onOpenHole={openHole}
-                />
+                <div ref={cellPanelRef}>
+                  {!isSample && cellReq.failed ? (
+                    <RetryNotice retry={cellReq.retry}>Could not load this cell.</RetryNotice>
+                  ) : null}
+                  <CellDrillDown
+                    cell={cellData}
+                    loading={!isSample && cellReq.loading}
+                    readOnlySample={isSample}
+                    onClose={() => {
+                      setSelection(null);
+                      lastCell.current?.focus();
+                    }}
+                    onOpenHole={openHole}
+                  />
+                </div>
 
-                {/* Pattern history reconstruction timeline (#11, on-demand) */}
+                {/* Pattern history reconstruction timeline */}
                 {projectId && model.totals.recordedCloseCalls > 0 ? (
                   <PatternTimelineView
                     projectId={projectId}
                     faultVectorId={focusedVectorId}
                     windowDays={windowDays}
+                    readOnlySample={isSample}
                     overrideData={isSample ? SAMPLE_TIMELINE : null}
                   />
+                ) : null}
+
+                {/* Quick entry to read-only example from populated live projects */}
+                {!isSample ? (
+                  <div className="cc-row cc-muted" style={{ marginBottom: 16 }}>
+                    <span>Want a guided walkthrough without touching this project?</span>
+                    <button type="button" className="cc-btn" onClick={enterSampleWorkspace}>
+                      Explore a complete example
+                    </button>
+                  </div>
                 ) : null}
 
                 {/* Team-only Exclude this person view */}
@@ -668,10 +865,10 @@ export function App() {
                     {excludeView ? (
                       <div>
                         <p className="cc-muted">{excludeView.disclaimer}</p>
-                        <ScrollTable label="Exposure by fault vector">
+                        <ScrollTable label="Exposure by risk type">
                           <thead>
                             <tr>
-                              <th>Fault vector</th>
+                              <th>Risk type</th>
                               <th>Saves first spotted by {excludeView.catcherDisplay}</th>
                               <th>No other recorded defense after it</th>
                             </tr>
@@ -699,13 +896,17 @@ export function App() {
       <div role="tabpanel" id="panel-hole" aria-labelledby="tab-hole" hidden={tab !== 'hole'}>
         {tab === 'hole' ? (
           <HoleDetailView
-            holeId={detail?.holeId ?? (isSample ? SAMPLE_HOLE_PAYMENT_ID : null)}
+            key={detail?.holeId ?? 'challenge-home'}
+            holeId={detail?.holeId ?? null}
             section={detail?.section ?? 'detail'}
-            onBack={() => activateTab('map')}
+            onBack={returnToMapFromHole}
             onEvidenceChange={refreshMap}
+            onOpenRefundsException={openRefundsFromComparison}
             readOnlySample={isSample}
-            sampleHole={isSample ? (sampleHoleForDetail ?? SAMPLE_PAYMENT_HOLE) : null}
-            sampleRuns={isSample ? SAMPLE_RECORDED_RUNS : null}
+            sampleHole={sampleBundle?.hole ?? null}
+            sampleRuns={sampleBundle?.runs ?? null}
+            sampleInvestigation={sampleBundle?.investigation ?? null}
+            sampleExerciseDomain={sampleBundle?.exerciseDomain ?? null}
           />
         ) : null}
       </div>
@@ -716,19 +917,42 @@ export function App() {
         hidden={tab !== 'callbacks'}
       >
         {tab === 'callbacks' && projectId ? (
-          <CallbacksView
-            projectId={isSample ? 'EXAMPLE-REFUNDS' : projectId}
-            readOnlySample={isSample}
-            sampleData={
-              isSample
-                ? {
-                    inbox: SAMPLE_CALLBACK_INBOX,
-                    drafts: SAMPLE_CALLBACK_DRAFTS,
-                    pendingPairs: SAMPLE_PENDING_PAIRS,
-                  }
-                : null
-            }
-          />
+          <>
+            {returnToComparison ? (
+              <div className="cc-banner" role="region" aria-label="Perspective switch notice">
+                <div className="cc-toolbar" style={{ marginBottom: 0 }}>
+                  <span>
+                    <strong>Viewing from Refunds&apos; perspective:</strong> Inspect why the
+                    one-capture-per-order fix conflicts with Refunds&apos; split-shipment policy.
+                  </span>
+                  <button
+                    type="button"
+                    className="cc-btn"
+                    onClick={() => {
+                      const prev = returnToComparison;
+                      setReturnToComparison(null);
+                      openHole(prev.holeId, prev.section);
+                    }}
+                  >
+                    ← Back to Billing comparison
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            <CallbacksView
+              projectId={isSample ? 'EXAMPLE-REFUNDS' : projectId}
+              readOnlySample={isSample}
+              sampleData={
+                isSample
+                  ? {
+                      inbox: SAMPLE_CALLBACK_INBOX,
+                      drafts: SAMPLE_CALLBACK_DRAFTS,
+                      pendingPairs: SAMPLE_PENDING_PAIRS,
+                    }
+                  : null
+              }
+            />
+          </>
         ) : null}
       </div>
       <div
@@ -763,6 +987,7 @@ export function App() {
           <OnboardingAndPrivacyView
             projectId={projectId ?? null}
             readOnlySample={isSample}
+            focusReadinessToken={focusReadinessToken}
             sampleData={
               isSample
                 ? {
@@ -776,10 +1001,7 @@ export function App() {
               activateTab('hole');
             }}
             onExploreExample={enterSampleWorkspace}
-            onExploreMap={() => {
-              if (isSample) exitSampleWorkspace();
-              else activateTab('map');
-            }}
+            onExitAndCheckSetup={() => exitSampleWorkspace('readiness')}
           />
         ) : null}
       </div>

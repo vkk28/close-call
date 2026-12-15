@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   CrossTeamVerificationMatrix,
   DecisionDriftEvent,
@@ -28,11 +28,13 @@ function outcomeClass(outcome: VerificationOutcome): string {
 
 export function IntelligenceView({ projectId, readOnlySample = false, sampleData = null }: Props) {
   const [busy, setBusy] = useState(false);
+  const submittingRef = useRef(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [verExampleIdx, setVerExampleIdx] = useState(0);
-  const [verOutcome, setVerOutcome] = useState<VerificationOutcome>('passed');
-  const [verShare, setVerShare] = useState(true);
+  // Deliberate choice required: start unset ("Choose outcome") and team-only (never pre-approved).
+  const [verOutcome, setVerOutcome] = useState<VerificationOutcome | ''>('');
+  const [verShare, setVerShare] = useState(false);
 
   const loadDeps = useCallback(
     () => invokeResolver<DependencyIntelligenceResponse>('getDependencyIntelligence', { projectId }),
@@ -64,6 +66,40 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
     ? { loading: false, failed: false, data: sampleData?.drift ?? null, retry: () => undefined }
     : driftReq;
 
+  const challengeKey = matrix.data
+    ? `${matrix.data.challengeId}:${matrix.data.challengeRevision}`
+    : '';
+  const prevChallengeKeyRef = useRef<string>('');
+
+  // Clear banners when switching project or sample mode.
+  useEffect(() => {
+    setVerExampleIdx(0);
+    setVerOutcome('');
+    setVerShare(false);
+    setStatusMsg(null);
+    setErrMsg(null);
+    prevChallengeKeyRef.current = '';
+  }, [projectId, readOnlySample]);
+
+  // Reset outcome & sharing consent when challenge or revision genuinely changes (never on loading flash).
+  useEffect(() => {
+    if (!challengeKey) return;
+    if (prevChallengeKeyRef.current && prevChallengeKeyRef.current !== challengeKey) {
+      setVerExampleIdx(0);
+      setVerOutcome('');
+      setVerShare(false);
+    }
+    prevChallengeKeyRef.current = challengeKey;
+  }, [challengeKey]);
+
+  const handleExampleChange = (nextIdx: number) => {
+    setVerExampleIdx(nextIdx);
+    // Reset outcome & cross-team sharing consent whenever switching cases.
+    setVerOutcome('');
+    setVerShare(false);
+    setErrMsg(null);
+  };
+
   const refreshAll = () => {
     if (readOnlySample) return;
     depsReq.retry();
@@ -72,28 +108,42 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
   };
 
   const handleRecordVerification = async () => {
-    if (readOnlySample || !matrix.data || busy) return;
+    if (readOnlySample || !matrix.data || submittingRef.current) return;
+    if (!verOutcome) {
+      setErrMsg('Choose an outcome (Passed, Failed, or Inconclusive) before saving.');
+      return;
+    }
+    submittingRef.current = true;
     setBusy(true);
     setErrMsg(null);
     setStatusMsg(null);
     try {
-      await invokeResolver('recordTeamVerification', {
-        challengeId: matrix.data.challengeId,
-        projectId,
-        exampleIndex: verExampleIdx,
-        outcome: verOutcome,
-        provenance: 'attested',
-        sharedApproved: verShare,
-      });
-      setStatusMsg(
-        verShare
-          ? 'Verification outcome recorded and approved for deidentified cross-team sharing.'
-          : 'Verification outcome recorded locally for this team only.',
+      const saved = await invokeResolver<{ id?: string; sharedApproved?: boolean }>(
+        'recordTeamVerification',
+        {
+          challengeId: matrix.data.challengeId,
+          projectId,
+          exampleIndex: verExampleIdx,
+          outcome: verOutcome,
+          provenance: 'attested',
+          sharedApproved: verShare,
+        },
       );
+      const actuallyShared = saved?.sharedApproved ?? verShare;
+      setStatusMsg(
+        actuallyShared
+          ? `Saved ${verOutcome} outcome with de-identified cross-team sharing enabled.`
+          : `Saved ${verOutcome} outcome for ${projectId} only (not shared with other teams).`,
+      );
+      // Reset deliberate choice & consent after successful save.
+      setVerOutcome('');
+      setVerShare(false);
       matrix.retry();
     } catch {
-      setErrMsg('Could not record team verification. Check team permissions and try again.');
+      // Keep the user's selected outcome and sharing choice intact so they can retry cleanly.
+      setErrMsg('Could not save team verification. Your selections were kept — check team permissions and try again.');
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };
@@ -102,25 +152,34 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
     driftId: string,
     action: 'confirm_editorial' | 'approve_revision',
   ) => {
-    if (readOnlySample || busy) return;
+    if (readOnlySample || submittingRef.current) return;
+    submittingRef.current = true;
     setBusy(true);
     setErrMsg(null);
     setStatusMsg(null);
     try {
-      const res = await invokeResolver<{ status: string; newChallengeRevision: number | null }>(
-        'reviewDecisionDrift',
-        { driftId, action },
-      );
-      setStatusMsg(
-        action === 'confirm_editorial'
-          ? 'Confirmed editorial edit. Existing verification evidence remains intact.'
-          : `Approved revised behavioral challenge${res.newChallengeRevision ? ` (revision ${res.newChallengeRevision})` : ''} and queued revalidation.`,
-      );
+      const res = await invokeResolver<{
+        status: string;
+        newChallengeRevision: number | null;
+        revalidationQueued?: boolean;
+      }>('reviewDecisionDrift', { driftId, action });
+      if (action === 'confirm_editorial') {
+        setStatusMsg('Confirmed editorial edit. Existing verification evidence remains intact.');
+      } else if (res.revalidationQueued === true) {
+        setStatusMsg(
+          `Approved revised behavioral challenge${res.newChallengeRevision ? ` (revision ${res.newChallengeRevision})` : ''} and queued revalidation.`,
+        );
+      } else {
+        setStatusMsg(
+          `Revalidation needed — approved revised behavioral challenge${res.newChallengeRevision ? ` (revision ${res.newChallengeRevision})` : ''}. Safeguards are marked for recheck until the next replay passes.`,
+        );
+      }
       drift.retry();
       matrix.retry();
     } catch {
       setErrMsg('Could not complete drift review. Check page and team permissions.');
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };
@@ -130,18 +189,18 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
       <div className="cc-toolbar">
         <div>
           <h2 className="cc-section-title" style={{ marginBottom: 2 }}>
-            Organizational intelligence — {projectId}
+            Changes at risk &amp; team verification — {projectId}
           </h2>
           <span className="cc-muted">
-            Affected open work, cross-team executable verification, and Confluence decision drift.
+            Affected open work, cross-team verification matrix, and Confluence policy drift.
           </span>
         </div>
         {!readOnlySample ? (
           <button type="button" className="cc-btn" disabled={busy} onClick={refreshAll}>
-            Refresh intelligence
+            Refresh
           </button>
         ) : (
-          <span className="cc-lozenge cc-lozenge-info">Read-only sample</span>
+          <span className="cc-lozenge cc-lozenge-info">Read-only example</span>
         )}
       </div>
 
@@ -156,16 +215,16 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
         </div>
       ) : null}
 
-      {/* #4: Live organizational dependency intelligence */}
-      <section className="cc-panel" aria-label="Organizational dependency intelligence">
+      {/* Open work depending on degraded safeguards */}
+      <section className="cc-panel" aria-label="Changes at risk">
         <div className="cc-toolbar" style={{ marginBottom: 8 }}>
           <div>
             <h3 className="cc-section-title" style={{ marginBottom: 2 }}>
-              Which changes in review depend on a safeguard that has stopped working?
+              Which changes in review depend on a safeguard that stopped working?
             </h3>
             <span className="cc-muted">
-              Distinguishes direct Teamwork Graph links from approximate area/clue fallbacks.
-              Permissions checked at viewing time.
+              Separates direct Teamwork Graph links from Jira area/clue fallbacks. Permissions are
+              checked at view time.
             </span>
           </div>
           {deps.data ? (
@@ -174,14 +233,14 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
                 deps.data.graphAvailable ? 'cc-lozenge cc-lozenge-success' : 'cc-lozenge cc-lozenge-warning'
               }
             >
-              {deps.data.graphAvailable ? 'Teamwork Graph active' : 'Fallback matching active'}
+              {deps.data.graphAvailable ? 'Teamwork Graph active' : 'Using Jira fallback'}
             </span>
           ) : null}
         </div>
 
         {deps.loading ? (
           <p role="status" className="cc-muted">
-            Analyzing organizational dependencies...
+            Checking open work at risk...
           </p>
         ) : deps.failed ? (
           <RetryNotice retry={deps.retry}>Could not load dependency intelligence.</RetryNotice>
@@ -203,7 +262,7 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
                     <th>Open work item</th>
                     <th>Area</th>
                     <th>Safeguard status</th>
-                    <th>Evidence directness</th>
+                    <th>Source</th>
                     <th>Why it matters &amp; next step</th>
                   </tr>
                 </thead>
@@ -252,56 +311,61 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
             )}
 
             {deps.data.edges.length > 0 ? (
-              <ScrollTable label="Dependency relationships">
-                <thead>
-                  <tr>
-                    <th>Relationship</th>
-                    <th>Directness</th>
-                    <th>Why it matters</th>
-                    <th>Recommended next action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {deps.data.edges.slice(0, 12).map((edge, idx) => {
-                    const fromNode = deps.data!.nodes.find((n) => n.id === edge.fromId);
-                    const toNode = deps.data!.nodes.find((n) => n.id === edge.toId);
-                    return (
-                      <tr key={idx}>
-                        <td>
-                          <strong>{fromNode?.label ?? edge.fromId}</strong>
-                          <div className="cc-muted">-&gt; {toNode?.label ?? edge.toId}</div>
-                        </td>
-                        <td>
-                          <span className="cc-lozenge">
-                            {edge.directness === 'direct_graph'
-                              ? 'Direct Graph'
-                              : edge.directness === 'subscription'
-                                ? 'Subscription'
-                                : 'Area/clue fallback'}
-                          </span>
-                        </td>
-                        <td>{edge.whyItMatters}</td>
-                        <td className="cc-muted">{edge.recommendedNextAction}</td>
+              <details className="cc-disclosure">
+                <summary>Supporting dependency links ({deps.data.edges.length})</summary>
+                <div className="cc-disclosure-body">
+                  <ScrollTable label="Dependency relationships">
+                    <thead>
+                      <tr>
+                        <th>Relationship</th>
+                        <th>Source</th>
+                        <th>Why it matters</th>
+                        <th>Next step</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </ScrollTable>
+                    </thead>
+                    <tbody>
+                      {deps.data.edges.slice(0, 12).map((edge, idx) => {
+                        const fromNode = deps.data!.nodes.find((n) => n.id === edge.fromId);
+                        const toNode = deps.data!.nodes.find((n) => n.id === edge.toId);
+                        return (
+                          <tr key={idx}>
+                            <td>
+                              <strong>{fromNode?.label ?? edge.fromId}</strong>
+                              <div className="cc-muted">→ {toNode?.label ?? edge.toId}</div>
+                            </td>
+                            <td>
+                              <span className="cc-lozenge">
+                                {edge.directness === 'direct_graph'
+                                  ? 'Direct Graph'
+                                  : edge.directness === 'subscription'
+                                    ? 'Subscription'
+                                    : 'Area/clue fallback'}
+                              </span>
+                            </td>
+                            <td>{edge.whyItMatters}</td>
+                            <td className="cc-muted">{edge.recommendedNextAction}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </ScrollTable>
+                </div>
+              </details>
             ) : null}
           </>
         ) : null}
       </section>
 
-      {/* #2: Cross-team executable safety knowledge matrix */}
-      <section className="cc-panel" aria-label="Cross-team executable verification matrix">
+      {/* Cross-team verification matrix with deliberate outcome & opt-in sharing consent */}
+      <section className="cc-panel" aria-label="Cross-team verification matrix">
         <div className="cc-toolbar" style={{ marginBottom: 8 }}>
           <div>
             <h3 className="cc-section-title" style={{ marginBottom: 2 }}>
-              Cross-team executable verification matrix
+              Cross-team verification matrix
             </h3>
             <span className="cc-muted">
-              Each team independently verifies shared behavioral cases in its own CI environment.
-              Only deidentified outcomes with explicit sharing approval cross team boundaries.
+              Each team verifies shared behavioral cases in its own CI. Results stay team-only
+              unless you explicitly approve de-identified sharing.
             </span>
           </div>
           {matrix.data ? (
@@ -309,7 +373,11 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
               <span className="cc-lozenge cc-lozenge-info">
                 Rule revision {matrix.data.challengeRevision}
               </span>
-              {matrix.data.isDemo ? <span className="cc-lozenge">Demo data</span> : null}
+              {matrix.data.isDemo ? (
+                <span className="cc-lozenge">
+                  {readOnlySample ? 'Read-only example' : 'Demo data'}
+                </span>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -337,7 +405,7 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
                     <td>
                       <strong>{row.exampleLabel}</strong>
                       <div className="cc-muted">
-                        <code>{row.sequence.join(', ')}</code> -&gt;{' '}
+                        <code>{row.sequence.join(', ')}</code> →{' '}
                         <code>{row.expected.join(', ')}</code>
                       </div>
                     </td>
@@ -345,10 +413,12 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
                       <td key={cell.projectId}>
                         <span className={outcomeClass(cell.outcome)}>{cell.outcome}</span>
                         <div className="cc-muted">
-                          rev {cell.challengeRevision} · {cell.provenance.replace('_', ' ')}
+                          rev {cell.challengeRevision} · {cell.provenance.replaceAll('_', ' ')}
                           {cell.viewerCanInspectDetails && cell.commitSha
                             ? ` · ${cell.commitSha}`
                             : ''}
+                          {' · '}
+                          {cell.sharedApproved ? 'Shared (de-identified)' : 'Team-only'}
                         </div>
                       </td>
                     ))}
@@ -363,49 +433,78 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
                 connected Jira project and team permissions.
               </div>
             ) : (
-              <div className="cc-row" style={{ marginTop: 8 }}>
-                <label htmlFor="cc-tv-ex" className="cc-muted">
-                  Record {projectId} verification:
-                </label>
-                <select
-                  id="cc-tv-ex"
-                  className="cc-select"
-                  value={verExampleIdx}
-                  onChange={(e) => setVerExampleIdx(Number(e.target.value))}
-                >
-                  {matrix.data.rows.map((r) => (
-                    <option key={r.exampleIndex} value={r.exampleIndex}>
-                      {r.exampleLabel}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Verification outcome"
-                  className="cc-select"
-                  value={verOutcome}
-                  onChange={(e) => setVerOutcome(e.target.value as VerificationOutcome)}
-                >
-                  <option value="passed">Passed</option>
-                  <option value="failed">Failed</option>
-                  <option value="inconclusive">Inconclusive</option>
-                </select>
-                <label className="cc-checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={verShare}
-                    onChange={(e) => setVerShare(e.target.checked)}
-                  />
-                  <span>Approve deidentified cross-team sharing</span>
-                </label>
-                <button
-                  type="button"
-                  className="cc-btn cc-btn-primary"
-                  disabled={busy}
-                  onClick={() => void handleRecordVerification()}
-                >
-                  Record verification
-                </button>
-              </div>
+              <fieldset className="cc-fieldset" style={{ marginTop: 10 }} disabled={busy}>
+                <legend className="cc-muted">
+                  Record verification for {projectId} (rule revision {matrix.data.challengeRevision})
+                </legend>
+                <div className="cc-row" style={{ marginBottom: 8 }}>
+                  <label htmlFor="cc-tv-ex" className="cc-muted">
+                    Case:
+                  </label>
+                  <select
+                    id="cc-tv-ex"
+                    className="cc-select"
+                    value={verExampleIdx}
+                    onChange={(e) => handleExampleChange(Number(e.target.value))}
+                  >
+                    {matrix.data.rows.map((r) => (
+                      <option key={r.exampleIndex} value={r.exampleIndex}>
+                        {r.exampleLabel}
+                      </option>
+                    ))}
+                  </select>
+
+                  <label htmlFor="cc-tv-outcome" className="cc-muted">
+                    Outcome:
+                  </label>
+                  <select
+                    id="cc-tv-outcome"
+                    aria-label="Verification outcome"
+                    className="cc-select"
+                    value={verOutcome}
+                    onChange={(e) => setVerOutcome(e.target.value as VerificationOutcome | '')}
+                  >
+                    <option value="">Choose outcome…</option>
+                    <option value="passed">Passed</option>
+                    <option value="failed">Failed</option>
+                    <option value="inconclusive">Inconclusive</option>
+                  </select>
+                </div>
+
+                <div style={{ marginBottom: 8 }}>
+                  <label className="cc-checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={verShare}
+                      onChange={(e) => setVerShare(e.target.checked)}
+                    />
+                    <span>Share de-identified outcome with linked teams (optional)</span>
+                  </label>
+                  <p className="cc-muted" style={{ margin: '4px 0 0' }}>
+                    {verShare
+                      ? `What leaves ${projectId}: only the outcome (${verOutcome || 'chosen status'}) and rule revision ${matrix.data.challengeRevision}, visible to teams sharing this challenge. Commit SHAs, source paths, and private pages never leave your team.`
+                      : `Visibility: team-only inside ${projectId}. Nothing leaves your team unless you check the box above.`}
+                  </p>
+                </div>
+
+                <div className="cc-row">
+                  <button
+                    type="button"
+                    className="cc-btn cc-btn-primary"
+                    disabled={busy || !verOutcome}
+                    onClick={() => void handleRecordVerification()}
+                  >
+                    {busy
+                      ? 'Saving...'
+                      : verShare
+                        ? 'Save & share de-identified outcome'
+                        : 'Save for my team only'}
+                  </button>
+                  {!verOutcome ? (
+                    <span className="cc-muted">Choose an outcome to enable saving.</span>
+                  ) : null}
+                </div>
+              </fieldset>
             )}
           </>
         ) : (
@@ -413,24 +512,24 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
         )}
       </section>
 
-      {/* #9: Confluence decision drift detection */}
+      {/* Confluence decision drift detection */}
       <section className="cc-panel" aria-label="Confluence decision drift">
         <div className="cc-toolbar" style={{ marginBottom: 8 }}>
           <div>
             <h3 className="cc-section-title" style={{ marginBottom: 2 }}>
-              Confluence decision drift
+              Confluence policy drift
             </h3>
             <span className="cc-muted">
-              Detects when edited Confluence decision pages make existing safeguards obsolete.
-              Editorial edits keep evidence intact; substantive changes propose a challenge
-              revision.
+              Detects when edited Confluence decision pages may make existing safeguards obsolete.
+              Editorial edits keep evidence intact; substantive changes create a new challenge
+              revision and mark safeguards as needing revalidation.
             </span>
           </div>
         </div>
 
         {drift.loading ? (
           <p role="status" className="cc-muted">
-            Checking Confluence decision drift...
+            Checking Confluence policy drift...
           </p>
         ) : drift.failed ? (
           <RetryNotice retry={drift.retry}>Could not load decision drift events.</RetryNotice>
@@ -438,7 +537,7 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
           drift.data.map((ev) => (
             <div key={ev.id} className="cc-banner">
               <div className="cc-row" style={{ marginBottom: 4 }}>
-                <strong>{ev.sourceRef}</strong>
+                <strong>{ev.pageTitle ?? ev.sourceRef}</strong>
                 {ev.pageVersion ? <span className="cc-lozenge">v{ev.pageVersion}</span> : null}
                 <span
                   className={
@@ -447,16 +546,20 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
                       : 'cc-lozenge'
                   }
                 >
-                  {ev.classification.replace('_', ' ')}
+                  {ev.classification.replaceAll('_', ' ')}
                 </span>
-                <span className="cc-lozenge">{ev.status.replace('_', ' ')}</span>
+                <span className="cc-lozenge">
+                  {ev.status === 'revision_approved'
+                    ? 'Revalidation needed'
+                    : ev.status.replaceAll('_', ' ')}
+                </span>
               </div>
               <p style={{ margin: '4px 0 8px' }}>{ev.proposedSummary}</p>
               {ev.status === 'pending_review' ? (
                 readOnlySample ? (
                   <p className="cc-muted">
-                    Read-only example: reviewing Confluence decision drift requires a live
-                    Confluence page and team permissions.
+                    Read-only example: reviewing Confluence policy drift requires a live Confluence
+                    page and team permissions.
                   </p>
                 ) : (
                   <div className="cc-row">
@@ -474,7 +577,7 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
                       disabled={busy}
                       onClick={() => void handleReviewDrift(ev.id, 'approve_revision')}
                     >
-                      Approve revised challenge &amp; revalidate
+                      Approve revised challenge (revalidation needed)
                     </button>
                   </div>
                 )
@@ -483,7 +586,7 @@ export function IntelligenceView({ projectId, readOnlySample = false, sampleData
           ))
         ) : (
           <p className="cc-muted">
-            No pending Confluence decision drift events for accessible cited pages.
+            No pending Confluence policy drift events for accessible cited pages.
           </p>
         )}
       </section>

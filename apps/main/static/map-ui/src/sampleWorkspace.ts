@@ -9,12 +9,17 @@ import type {
   HoleDetail,
   MapModel,
   PatternTimelineResponse,
+  PlaygroundDomain,
   PrivacyInspectionResponse,
   ProtectionEffectivenessResponse,
+  ProtectionLossInvestigation,
   ReadinessResponse,
   RecordedRunsResponse,
 } from '@close-call/contracts';
-import { buildProtectionEffectiveness } from '@close-call/core/sample-exercise';
+import {
+  buildProtectionEffectiveness,
+  investigateProtectionLoss,
+} from '@close-call/core/sample-exercise';
 
 /**
  * Isolated, read-only sample workspace data boundary (Package 8).
@@ -228,6 +233,20 @@ export const SAMPLE_MAP_MODEL: MapModel = {
         { layerId: LAYER_TESTS, outcome: 'passed' },
         { layerId: LAYER_CI, outcome: 'passed' },
         { layerId: LAYER_AI, outcome: 'passed' },
+        { layerId: LAYER_HUMAN, outcome: 'stopped' },
+      ],
+    },
+    {
+      id: '01SAMPLECC0000000000000005',
+      consequence: 'Retried inventory reservation deducted stock twice and starved split-warehouse fulfillment',
+      faultVectorId: FV_INV,
+      faultVectorName: 'Inventory reservation',
+      saveLayerId: LAYER_HUMAN,
+      saveLayerName: 'Human review',
+      occurredAt: '2026-11-26T10:15:00.000Z',
+      isDemo: true,
+      path: [
+        { layerId: LAYER_TESTS, outcome: 'passed' },
         { layerId: LAYER_HUMAN, outcome: 'stopped' },
       ],
     },
@@ -547,6 +566,70 @@ export const SAMPLE_RECORDED_RUNS: RecordedRunsResponse = {
   ],
 };
 
+export const SAMPLE_PAYMENT_INVESTIGATION: ProtectionLossInvestigation = investigateProtectionLoss({
+  holeId: SAMPLE_HOLE_PAYMENT_ID,
+  areaName: SAMPLE_PAYMENT_HOLE.areaName,
+  faultVectorName: SAMPLE_PAYMENT_HOLE.faultVectorName,
+  challengeRevision: SAMPLE_PAYMENT_HOLE.challenge?.revision ?? 1,
+  repairArtifactRef: SAMPLE_PAYMENT_HOLE.artifactRef,
+  isDemo: true,
+  revisions: SAMPLE_RECORDED_RUNS.runs.map((r) => ({
+    id: r.id,
+    commitSha: r.commitSha,
+    recordedAt: r.recordedAt,
+    normalBuildPassed: r.path === 'normal' ? true : null,
+    challengeResult: r.result === 'queued' ? 'unevaluated' : r.result,
+    path: r.path,
+    testsSelected: r.testsSelected,
+    expectedTests: FOUR_SAMPLE_TESTS,
+    originalOutcome: r.perVersion.original.outcome,
+    overcorrectionOutcome: r.perVersion.overcorrection.outcome,
+    correctedOutcome: r.perVersion.corrected.outcome,
+    explanation: r.reason,
+    provenance: 'recorded',
+  })),
+});
+
+export const SAMPLE_INVENTORY_INVESTIGATION: ProtectionLossInvestigation = investigateProtectionLoss({
+  holeId: SAMPLE_HOLE_INVENTORY_ID,
+  areaName: SAMPLE_INVENTORY_HOLE.areaName,
+  faultVectorName: SAMPLE_INVENTORY_HOLE.faultVectorName,
+  challengeRevision: null,
+  repairArtifactRef: SAMPLE_INVENTORY_HOLE.artifactRef,
+  isDemo: true,
+  revisions: [],
+});
+
+export interface SampleCaseBundle {
+  hole: HoleDetail;
+  runs: RecordedRunsResponse;
+  investigation: ProtectionLossInvestigation;
+  exerciseDomain: PlaygroundDomain;
+  repairRef: string | null;
+}
+
+export function getSampleCaseBundle(holeId: string | null): SampleCaseBundle | null {
+  if (holeId === SAMPLE_HOLE_PAYMENT_ID) {
+    return {
+      hole: SAMPLE_PAYMENT_HOLE,
+      runs: SAMPLE_RECORDED_RUNS,
+      investigation: SAMPLE_PAYMENT_INVESTIGATION,
+      exerciseDomain: 'payments',
+      repairRef: SAMPLE_PAYMENT_HOLE.artifactRef,
+    };
+  }
+  if (holeId === SAMPLE_HOLE_INVENTORY_ID) {
+    return {
+      hole: SAMPLE_INVENTORY_HOLE,
+      runs: { holeId: SAMPLE_HOLE_INVENTORY_ID, runs: [] },
+      investigation: SAMPLE_INVENTORY_INVESTIGATION,
+      exerciseDomain: 'inventory',
+      repairRef: SAMPLE_INVENTORY_HOLE.artifactRef,
+    };
+  }
+  return null;
+}
+
 export const SAMPLE_TIMELINE: PatternTimelineResponse = {
   projectId: SAMPLE_WORKSPACE_PROJECT_ID,
   faultVectorName: 'Retry idempotency',
@@ -622,6 +705,70 @@ export const SAMPLE_TIMELINE: PatternTimelineResponse = {
   ],
 };
 
+const SAMPLE_SHARED_CLOSE_CALLS = [
+  {
+    id: '01SAMPLECC0000000000000001',
+    areaName: 'payment-client',
+    faultVectorName: 'Retry idempotency',
+    consequence: 'Duplicate payment capture on retry A, A, B ($60 total masked dropped shipment B)',
+    impactClass: 'money' as const,
+    saveLayerKind: 'human' as const,
+    occurredAt: '2026-11-02T10:15:00.000Z',
+    isDemo: true,
+  },
+  {
+    id: '01SAMPLECC0000000000000002',
+    areaName: 'payment-client',
+    faultVectorName: 'Retry idempotency',
+    consequence: 'Webhook timeout triggered duplicate settlement capture attempt',
+    impactClass: 'money' as const,
+    saveLayerKind: 'human' as const,
+    occurredAt: '2026-11-09T10:15:00.000Z',
+    isDemo: true,
+  },
+  {
+    id: '01SAMPLECC0000000000000003',
+    areaName: 'payment-client',
+    faultVectorName: 'Retry idempotency',
+    consequence: 'Delayed gateway response replayed capture without per-operation key',
+    impactClass: 'money' as const,
+    saveLayerKind: 'human' as const,
+    occurredAt: '2026-11-16T10:15:00.000Z',
+    isDemo: true,
+  },
+  {
+    id: '01SAMPLECC0000000000000004',
+    areaName: 'payment-client',
+    faultVectorName: 'Retry idempotency',
+    consequence: 'Dunning retry queue re-submitted already settled partial capture',
+    impactClass: 'money' as const,
+    saveLayerKind: 'human' as const,
+    occurredAt: '2026-11-21T10:15:00.000Z',
+    isDemo: true,
+  },
+  {
+    id: '01SAMPLECC0000000000000005',
+    areaName: 'inventory-service',
+    faultVectorName: 'Inventory reservation',
+    consequence: 'Retried reservation deducted warehouse stock twice',
+    impactClass: 'money' as const,
+    saveLayerKind: 'human' as const,
+    occurredAt: '2026-11-26T10:15:00.000Z',
+    isDemo: true,
+  },
+  {
+    id: '01SAMPLECC0000000000000006',
+    areaName: 'inventory-service',
+    faultVectorName: 'Inventory reservation',
+    consequence: 'Concurrent warehouse split-order retry over-allocated regional stock',
+    impactClass: 'money' as const,
+    saveLayerKind: 'human' as const,
+    occurredAt: '2026-12-03T10:15:00.000Z',
+    isDemo: true,
+  },
+];
+
+// Derived from the exact same 6-case 90-day example population shown in SAMPLE_MAP_MODEL (4 Retry + 2 Inventory).
 export const SAMPLE_EFFECTIVENESS: ProtectionEffectivenessResponse = buildProtectionEffectiveness({
   projectId: SAMPLE_WORKSPACE_PROJECT_ID,
   windowDays: 90,
@@ -629,38 +776,7 @@ export const SAMPLE_EFFECTIVENESS: ProtectionEffectivenessResponse = buildProtec
   excludeDemo: false,
   viewerInTeam: true,
   restrictedCount: 0,
-  closeCalls: [
-    {
-      id: '01SAMPLECC0000000000000001',
-      areaName: 'payment-client',
-      faultVectorName: 'Retry idempotency',
-      consequence: 'Duplicate payment capture on retry A, A, B ($60 total masked dropped shipment B)',
-      impactClass: 'money',
-      saveLayerKind: 'human',
-      occurredAt: '2026-11-02T10:15:00.000Z',
-      isDemo: true,
-    },
-    {
-      id: '01SAMPLECC0000000000000002',
-      areaName: 'payment-client',
-      faultVectorName: 'Retry idempotency',
-      consequence: 'Webhook timeout triggered duplicate settlement capture attempt',
-      impactClass: 'money',
-      saveLayerKind: 'human',
-      occurredAt: '2026-11-09T10:15:00.000Z',
-      isDemo: true,
-    },
-    {
-      id: '01SAMPLECC0000000000000005',
-      areaName: 'inventory-service',
-      faultVectorName: 'Inventory reservation',
-      consequence: 'Retried reservation deducted warehouse stock twice',
-      impactClass: 'money',
-      saveLayerKind: 'human',
-      occurredAt: '2026-11-26T10:15:00.000Z',
-      isDemo: true,
-    },
-  ],
+  closeCalls: SAMPLE_SHARED_CLOSE_CALLS,
   holes: [
     {
       id: SAMPLE_HOLE_PAYMENT_ID,
@@ -731,6 +847,9 @@ export function getSampleCell(layerId: string, faultVectorId: string): GetCellRe
   const isRetry = faultVectorId === FV_RETRY;
   const targetHole = isRetry ? SAMPLE_PAYMENT_HOLE : SAMPLE_INVENTORY_HOLE;
   const layer = SAMPLE_MAP_MODEL.slices.find((s) => s.layerId === layerId);
+  const matchingTrace = SAMPLE_MAP_MODEL.traceableCloseCalls?.find(
+    (cc) => cc.faultVectorId === faultVectorId,
+  );
   return {
     layerName: layer?.name ?? 'Tests',
     faultVectorName: isRetry ? 'Retry idempotency' : 'Inventory reservation',
@@ -749,11 +868,16 @@ export function getSampleCell(layerId: string, faultVectorId: string): GetCellRe
         closeCallId: targetHole.closeCallId,
         issueId: isRetry ? 'SAMPLE-101' : 'SAMPLE-105',
         consequence: targetHole.consequence,
-        occurredAt: '2026-11-02T10:15:00.000Z',
-        path: SAMPLE_MAP_MODEL.traceableCloseCalls![0]!.path,
+        occurredAt: isRetry ? '2026-11-02T10:15:00.000Z' : '2026-11-26T10:15:00.000Z',
+        path: matchingTrace?.path ?? [
+          { layerId: LAYER_TESTS, outcome: 'passed' },
+          { layerId: LAYER_HUMAN, outcome: 'stopped' },
+        ],
         holes: [targetHole],
         replayable: Boolean(targetHole.challenge),
-        notReplayableReason: targetHole.challenge ? null : 'Sample safeguard awaiting challenge setup',
+        notReplayableReason: targetHole.challenge
+          ? null
+          : 'Inventory has a test, but no replay has verified it yet.',
         isDemo: true,
       },
     ],

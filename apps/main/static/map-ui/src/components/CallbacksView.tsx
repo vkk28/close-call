@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { invokeResolver } from '../bridge.js';
 import { useRequest } from '../useRequest.js';
 import { useCallbackInbox } from '../useCallbackInbox.js';
@@ -26,17 +26,43 @@ interface Props {
   } | null;
 }
 
+const RESPONSE_HELP: Record<CallbackResponse, { label: string; description: string }> = {
+  adopt: {
+    label: 'Adopt — follow both the lesson and proposed fix',
+    description:
+      'Use when both the underlying lesson and the proposed fix fit your team\u2019s policies without conflicts.',
+  },
+  adapt: {
+    label: 'Adapt — keep the lesson, protect our valid exception',
+    description:
+      'Use when the lesson applies but the proposed fix would break a valid case in your team. Prepares a de-identified contrast pair (bad case vs. valid case) for your review before sharing.',
+  },
+  ask: {
+    label: 'Ask — send a de-identified question back',
+    description:
+      'Use when you need clarification from the source team before adopting or adapting.',
+  },
+};
+
 function PairExamples({ pair }: { pair: SharedPair }) {
   return (
-    <>
+    <div style={{ marginBottom: 8 }}>
       {pair.examples.map((ex, i) => (
-        <p key={i}>
+        <p key={i} style={{ margin: '4px 0' }}>
           {ex.label} · <code>{ex.sequence.join(', ')}</code> → <code>{ex.expected.join(', ')}</code>
         </p>
       ))}
-      {pair.rationaleShared ? <p>{pair.rationaleShared}</p> : null}
-    </>
+      {pair.rationaleShared ? <p style={{ margin: '4px 0' }}>{pair.rationaleShared}</p> : null}
+    </div>
   );
+}
+
+function pairStatusLabel(status: ContrastPair['status']): string {
+  if (status === 'proposed') return 'Saved draft (not shared yet)';
+  if (status === 'receiver_approved') return 'Approved reply · Waiting for source review';
+  if (status === 'source_accepted') return 'Accepted into source challenge';
+  if (status === 'disputed') return 'Disputed';
+  return status;
 }
 
 export function CallbacksView({ projectId, readOnlySample = false, sampleData = null }: Props) {
@@ -64,29 +90,66 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
   const pending = readOnlySample
     ? { loading: false, failed: false, data: sampleData?.pendingPairs ?? [], retry: () => undefined }
     : pendingReq;
-  const [error, setError] = useState<string | null>(null);
+
+  const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
+  const [rowStatuses, setRowStatuses] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const [reassessText, setReassessText] = useState<Record<string, string>>({});
-  const [responseChoice, setResponseChoice] = useState<Record<string, CallbackResponse>>({});
+  // Deliberate choice required: never pre-select 'adopt'.
+  const [responseChoice, setResponseChoice] = useState<Record<string, CallbackResponse | ''>>({});
+  const [conflictAcknowledged, setConflictAcknowledged] = useState<Record<string, boolean>>({});
   const [editedLesson, setEditedLesson] = useState<Record<string, string>>({});
   const [editedFix, setEditedFix] = useState<Record<string, string>>({});
   const [responseNote, setResponseNote] = useState<Record<string, string>>({});
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const submit = async (action: () => Promise<void>, message: string) => {
+  // Clear unsent edits when switching project identity or access mode (sample vs live).
+  useEffect(() => {
+    setRowErrors({});
+    setRowStatuses({});
+    setReassessText({});
+    setResponseChoice({});
+    setConflictAcknowledged({});
+    setEditedLesson({});
+    setEditedFix({});
+    setResponseNote({});
+  }, [projectId, readOnlySample]);
+
+  const setRowError = (rowKey: string, msg: string | null) =>
+    setRowErrors((prev) => {
+      const next = { ...prev };
+      if (msg) next[rowKey] = msg;
+      else delete next[rowKey];
+      return next;
+    });
+
+  const setRowStatus = (rowKey: string, msg: string | null) =>
+    setRowStatuses((prev) => {
+      const next = { ...prev };
+      if (msg) next[rowKey] = msg;
+      else delete next[rowKey];
+      return next;
+    });
+
+  const submitForRow = async (
+    rowKey: string,
+    action: () => Promise<void>,
+    message: string,
+  ) => {
     if (readOnlySample || submitting.current) return;
     submitting.current = true;
     setBusy(true);
-    setStatusMessage(null);
-    setError(null);
+    setRowStatus(rowKey, null);
+    setRowError(rowKey, null);
     try {
       await action();
-      setStatusMessage(message);
+      setRowStatus(rowKey, message);
       await refresh();
     } catch {
-      setError(
-        'Could not complete this action. Check project access and remove names, mentions, links or credentials from shared text. Refresh before retrying.',
+      // Unsent edits in state remain preserved so the user can fix and retry.
+      setRowError(
+        rowKey,
+        'Could not complete this action. Check project access and remove names, mentions, links or credentials from shared text before retrying.',
       );
     } finally {
       submitting.current = false;
@@ -95,24 +158,48 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
   };
 
   const handleCheck = (recipientId: string, proposedFix?: string) =>
-    submit(async () => {
-      const result =
-        proposedFix === undefined
-          ? await invokeResolver<StartExposureCheckResponse>('startExposureCheck', { recipientId })
-          : await invokeResolver<StartExposureCheckResponse>('reassessFix', {
-              recipientId,
-              proposedFix,
-            });
-      setActive({ ...result, recipientId });
-    }, 'Exposure check requested.');
+    submitForRow(
+      recipientId,
+      async () => {
+        const result =
+          proposedFix === undefined
+            ? await invokeResolver<StartExposureCheckResponse>('startExposureCheck', {
+                recipientId,
+              })
+            : await invokeResolver<StartExposureCheckResponse>('reassessFix', {
+                recipientId,
+                proposedFix,
+              });
+        setActive({ ...result, recipientId });
+      },
+      'Exposure check requested.',
+    );
 
-  const handleRespond = (recipientId: string, response: CallbackResponse, note: string) => {
-    const responseText = note.trim();
-    if (!responseText) {
-      setError('Enter response text to confirm before sharing back.');
+  const handleRespond = (
+    recipientId: string,
+    response: CallbackResponse | '',
+    note: string,
+    hasPolicyConflict: boolean,
+  ) => {
+    if (readOnlySample) return;
+    if (!response) {
+      setRowError(recipientId, 'Choose Adopt, Adapt, or Ask before sharing a response.');
       return;
     }
-    return submit(
+    if (response === 'adopt' && hasPolicyConflict && !conflictAcknowledged[recipientId]) {
+      setRowError(
+        recipientId,
+        'A policy conflict was detected for this fix. Choose Adapt, reassess a revised fix, or explicitly confirm you want to adopt despite the conflict.',
+      );
+      return;
+    }
+    const responseText = note.trim();
+    if (!responseText) {
+      setRowError(recipientId, 'Enter a de-identified summary before confirming and sharing back.');
+      return;
+    }
+    return submitForRow(
+      recipientId,
       async () => {
         await invokeResolver('respondToCallback', {
           recipientId,
@@ -124,18 +211,24 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
           try {
             await invokeResolver('proposeContrastPair', { recipientId });
           } catch {
-            setError(
-              'Response saved, but the pair could not be prepared. Refresh before retrying.',
+            setRowError(
+              recipientId,
+              'Response saved, but the draft contrast pair could not be prepared. Refresh before retrying.',
             );
           }
         }
+        setResponseChoice((prev) => ({ ...prev, [recipientId]: '' }));
+        setConflictAcknowledged((prev) => ({ ...prev, [recipientId]: false }));
       },
-      'Shared your ' + response + ' response.',
+      response === 'adapt'
+        ? 'Adapt response saved and draft contrast pair prepared for your review.'
+        : `Approved and shared your ${response} reply with the source team.`,
     );
   };
 
   const reviewPair = (pairId: string, accept: boolean) =>
-    submit(
+    submitForRow(
+      `pair:${pairId}`,
       async () => {
         await invokeResolver(accept ? 'acceptContrastPair' : 'disputeContrastPair', { pairId });
         pending.retry();
@@ -152,80 +245,102 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
   return (
     <div>
       <div className="cc-toolbar">
-        <h2 className="cc-section-title">Callbacks for {projectId}</h2>
+        <div>
+          <h2 className="cc-section-title" style={{ marginBottom: 2 }}>
+            Team requests (Callbacks) — {projectId}
+          </h2>
+          <span className="cc-muted">
+            Share de-identified lessons separately from proposed fixes so neighboring teams can check
+            their own rules before adopting.
+          </span>
+        </div>
         {!readOnlySample ? (
           <button type="button" className="cc-btn" disabled={busy} onClick={reload}>
-            Refresh callbacks
+            Refresh
           </button>
         ) : (
-          <span className="cc-lozenge cc-lozenge-info">Read-only sample</span>
+          <span className="cc-lozenge cc-lozenge-info">Read-only example</span>
         )}
       </div>
-      {error ? (
-        <div role="alert" className="cc-banner cc-banner-danger">
-          {error}
-        </div>
-      ) : null}
+
       {busy ? <p role="status">Saving...</p> : null}
-      {statusMessage ? (
-        <div role="status" className="cc-banner">
-          {statusMessage}
-        </div>
-      ) : null}
       {timedOut ? (
-        <p role="status">Still working. Refresh callbacks to check the latest result.</p>
+        <p role="status">Still working. Refresh to check the latest assessment result.</p>
       ) : null}
       {pending.failed ? (
         <RetryNotice retry={pending.retry}>Could not load shared pairs for review.</RetryNotice>
       ) : null}
-      <fieldset className="cc-callback-actions" disabled={busy} aria-label="Callback decisions">
-        {pending.data?.map((pair) => (
-          <section key={pair.id} className="cc-panel">
-            <h3 className="cc-section-title">
-              Review shared contrast pair for {pair.targetIssueId}
-            </h3>
-            <p>Accepting updates your source challenge. Review the shared examples first.</p>
-            <PairExamples pair={pair} />
-            {readOnlySample ? (
-              <p className="cc-muted">
-                Read-only example: accepting or disputing a contrast pair requires project
-                administrator permissions on a connected live project.
-              </p>
-            ) : (
-              <div className="cc-row">
-                <button
-                  type="button"
-                  className="cc-btn cc-btn-primary"
-                  onClick={() => reviewPair(pair.id, true)}
-                >
-                  Accept on source work item
-                </button>
-                <button type="button" className="cc-btn" onClick={() => reviewPair(pair.id, false)}>
-                  Dispute
-                </button>
+
+      <fieldset className="cc-callback-actions" disabled={busy} aria-label="Team request decisions">
+        {/* Pending contrast pairs waiting for source-team review */}
+        {pending.data?.map((pair) => {
+          const rk = `pair:${pair.id}`;
+          return (
+            <section key={pair.id} className="cc-panel">
+              <div className="cc-toolbar" style={{ marginBottom: 6 }}>
+                <h3 className="cc-section-title" style={{ marginBottom: 0 }}>
+                  Review shared contrast pair for {pair.targetIssueId}
+                </h3>
+                <span className="cc-lozenge cc-lozenge-info">Approved reply · Awaiting your review</span>
               </div>
-            )}
-          </section>
-        ))}
+              <p className="cc-muted" style={{ marginTop: 0 }}>
+                Accepting adds these de-identified examples to your source challenge without
+                exposing the receiving team&apos;s private pages.
+              </p>
+              <PairExamples pair={pair} />
+              {rowErrors[rk] ? (
+                <div role="alert" className="cc-banner cc-banner-danger">
+                  {rowErrors[rk]}
+                </div>
+              ) : null}
+              {rowStatuses[rk] ? (
+                <div role="status" className="cc-banner">
+                  {rowStatuses[rk]}
+                </div>
+              ) : null}
+              {readOnlySample ? (
+                <p className="cc-muted">
+                  Read-only example: accepting or disputing a contrast pair requires project
+                  administrator permissions on a connected live project.
+                </p>
+              ) : (
+                <div className="cc-row">
+                  <button
+                    type="button"
+                    className="cc-btn cc-btn-primary"
+                    onClick={() => reviewPair(pair.id, true)}
+                  >
+                    Accept on source work item
+                  </button>
+                  <button type="button" className="cc-btn" onClick={() => reviewPair(pair.id, false)}>
+                    Dispute
+                  </button>
+                </div>
+              )}
+            </section>
+          );
+        })}
+
         {inbox?.graphFallbackNotice ? (
           <div className="cc-banner cc-banner-warning">{inbox.graphFallbackNotice}</div>
         ) : null}
 
         {/* Receiving team inbox */}
-        <h3 className="cc-section-title">Callbacks received by {projectId}</h3>
+        <h3 className="cc-section-title">Requests received by {projectId}</h3>
         {failed ? (
           <RetryNotice retry={refresh}>Could not load the inbox.</RetryNotice>
         ) : !inbox ? (
-          <p role="status">Loading callbacks...</p>
+          <p role="status">Loading team requests...</p>
         ) : inbox.callbacks.length === 0 ? (
           <div className="cc-panel">
-            <p className="cc-muted">No callbacks received for this project yet.</p>
+            <p className="cc-muted">No team requests received for this project yet.</p>
           </div>
         ) : (
           inbox.callbacks.map((cb) => {
             const recId = cb.recipientId;
             if (!recId) return null;
-            const response = responseChoice[recId] ?? cb.response ?? 'adopt';
+            // Deliberate choice required: start empty ('') when no response is saved yet.
+            const response: CallbackResponse | '' = responseChoice[recId] ?? cb.response ?? '';
             const note = responseNote[recId] ?? cb.responseText ?? '';
             const proposedFix = reassessText[recId] ?? cb.proposedFix ?? '';
             const check = cb.exposureCheck;
@@ -233,6 +348,7 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
               runningRecipientId === recId ||
               check?.status === 'queued' ||
               check?.status === 'running';
+            const hasPolicyConflict = check?.fit?.verdict === 'conflicts';
 
             return (
               <div key={recId} className="cc-panel">
@@ -244,9 +360,16 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                     {cb.faultVectorName ? (
                       <span className="cc-lozenge">{cb.faultVectorName}</span>
                     ) : null}
+                    {cb.sharedBackAt ? (
+                      <span className="cc-lozenge cc-lozenge-success">
+                        Approved reply ({cb.response})
+                      </span>
+                    ) : (
+                      <span className="cc-lozenge">Awaiting your response</span>
+                    )}
                     {cb.isDemo ? (
                       <span className="cc-lozenge">
-                        {readOnlySample ? 'Read-only sample' : 'Demo data'}
+                        {readOnlySample ? 'Read-only example' : 'Demo data'}
                       </span>
                     ) : null}
                   </div>
@@ -275,18 +398,33 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                   </div>
                 </div>
 
-                <p style={{ margin: '4px 0' }}>
-                  <strong>Lesson:</strong> {cb.lesson}
-                </p>
-                <p style={{ margin: '4px 0 8px' }}>
-                  <strong>Proposed fix (separate):</strong>{' '}
-                  {cb.proposedFix ?? <span className="cc-muted">No fix proposed</span>}
-                </p>
+                {/* Lesson kept visually separate from proposed fix */}
+                <div className="cc-banner" style={{ marginBottom: 8 }}>
+                  <div>
+                    <strong>Lesson:</strong> {cb.lesson}
+                  </div>
+                  <div style={{ marginTop: 6 }}>
+                    <strong>Proposed fix (separate — check fit before adopting):</strong>{' '}
+                    {cb.proposedFix ?? <span className="cc-muted">No fix proposed</span>}
+                  </div>
+                </div>
 
                 {cb.matchInfo ? (
                   <p className="cc-muted" style={{ margin: '0 0 10px' }}>
                     Matched via {cb.matchInfo.method}: {cb.matchInfo.reasons.join('; ')}
                   </p>
+                ) : null}
+
+                {/* Row-scoped error & status feedback */}
+                {rowErrors[recId] ? (
+                  <div role="alert" className="cc-banner cc-banner-danger">
+                    {rowErrors[recId]}
+                  </div>
+                ) : null}
+                {rowStatuses[recId] ? (
+                  <div role="status" className="cc-banner">
+                    {rowStatuses[recId]}
+                  </div>
                 ) : null}
 
                 {/* Three-question exposure check card */}
@@ -321,7 +459,8 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                           type="button"
                           className="cc-btn"
                           onClick={() =>
-                            submit(
+                            submitForRow(
+                              recId,
                               () => invokeResolver('confirmExposureCheck', { checkId: check.id }),
                               'Exposure assessment confirmed.',
                             )
@@ -336,13 +475,13 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                       <ScrollTable label="Exposure assessment">
                         <tbody>
                           <tr>
-                            <th style={{ width: '24%' }}>Does the lesson apply here?</th>
+                            <th style={{ width: '26%' }}>Does the lesson apply here?</th>
                             <td>
                               <span className="cc-lozenge">
                                 {check.applies?.verdict ?? 'unknown'}
                               </span>{' '}
                               {check.applies?.explanation}
-                              {check.applies?.citations.map((c, idx) => (
+                              {check.applies?.citations?.map((c, idx) => (
                                 <div key={idx} className="cc-quote">
                                   &ldquo;{c.quote}&rdquo; — {c.title ?? c.sourceRef}
                                   {c.version ? ` (v${c.version})` : ''}
@@ -370,7 +509,7 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                                 {check.fit?.verdict ?? 'unknown'}
                               </span>{' '}
                               {check.fit?.explanation ?? 'No fix proposed'}
-                              {check.fit?.citations.map((c, idx) => (
+                              {check.fit?.citations?.map((c, idx) => (
                                 <div key={idx} className="cc-quote">
                                   &ldquo;{c.quote}&rdquo; — {c.title ?? c.sourceRef}
                                   {c.version ? ` (v${c.version})` : ''}
@@ -438,7 +577,7 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                   </div>
                 ) : null}
 
-                {/* Adopt / Adapt / Ask response */}
+                {/* Deliberate Adopt / Adapt / Ask response workflow */}
                 <div
                   style={{
                     borderTop: '1px solid var(--ds-border)',
@@ -448,47 +587,145 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                 >
                   {readOnlySample ? (
                     <p className="cc-muted" style={{ marginBottom: 6 }}>
-                      Read-only example: sharing team responses back to another team requires a
-                      connected live project and explicit approval.
+                      Read-only example: sharing responses back to {cb.sourceProjectId} requires a
+                      connected live project and explicit team approval.
                     </p>
                   ) : (
-                    <div className="cc-row" style={{ marginBottom: 6 }}>
-                      <label htmlFor={`resp-${recId}`} className="cc-muted">
-                        Response:
+                    <div className="cc-draft-fields" style={{ marginBottom: 10 }}>
+                      <div className="cc-row">
+                        <label htmlFor={`resp-${recId}`} className="cc-muted">
+                          Your team&apos;s decision:
+                        </label>
+                        <select
+                          id={`resp-${recId}`}
+                          className="cc-select"
+                          value={response}
+                          onChange={(e) => {
+                            const nextVal = e.target.value as CallbackResponse | '';
+                            setResponseChoice({ ...responseChoice, [recId]: nextVal });
+                            setConflictAcknowledged((prev) => ({ ...prev, [recId]: false }));
+                            setRowError(recId, null);
+                          }}
+                        >
+                          <option value="">Choose response…</option>
+                          <option value="adopt">{RESPONSE_HELP.adopt.label}</option>
+                          <option value="adapt">{RESPONSE_HELP.adapt.label}</option>
+                          <option value="ask">{RESPONSE_HELP.ask.label}</option>
+                        </select>
+                      </div>
+
+                      {response ? (
+                        <p className="cc-muted" style={{ margin: 0 }}>
+                          {RESPONSE_HELP[response].description}
+                        </p>
+                      ) : (
+                        <p className="cc-muted" style={{ margin: 0 }}>
+                          Choose <strong>Adopt</strong> (use lesson and fix),{' '}
+                          <strong>Adapt</strong> (keep the lesson while protecting your valid
+                          exception), or <strong>Ask</strong> (send a question back).
+                        </p>
+                      )}
+
+                      {hasPolicyConflict && response === 'adopt' ? (
+                        <div className="cc-banner cc-banner-danger" style={{ margin: '4px 0' }}>
+                          <strong>Policy conflict detected:</strong> Your assessment found that the
+                          proposed fix conflicts with a cited rule in {projectId}. Consider choosing{' '}
+                          <strong>Adapt</strong> or reassessing a reworded fix above.
+                          <div style={{ marginTop: 6 }}>
+                            <label className="cc-checkbox-row">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(conflictAcknowledged[recId])}
+                                onChange={(e) =>
+                                  setConflictAcknowledged({
+                                    ...conflictAcknowledged,
+                                    [recId]: e.target.checked,
+                                  })
+                                }
+                              />
+                              <span>
+                                I reviewed the cited policy conflict and still intend to adopt as
+                                written
+                              </span>
+                            </label>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {response === 'adapt' ? (
+                        <div className="cc-banner" style={{ margin: '4px 0' }}>
+                          <strong>What Adapt prepares (valid vs. invalid cases):</strong>{' '}
+                          {cb.contrastPair ? (
+                            <PairExamples pair={cb.contrastPair} />
+                          ) : (
+                            <span>
+                              Describe the bad case to block and the valid case your team must keep
+                              below. Close Call will prepare a draft de-identified contrast pair for
+                              your review before anything is sent to {cb.sourceProjectId}.
+                            </span>
+                          )}
+                        </div>
+                      ) : null}
+
+                      <label htmlFor={`note-${recId}`}>
+                        {response === 'adapt'
+                          ? 'Describe the valid exception to preserve (de-identified)'
+                          : response === 'ask'
+                            ? 'Question for the source team (de-identified)'
+                            : 'De-identified reply for the source team'}
                       </label>
-                      <select
-                        id={`resp-${recId}`}
-                        className="cc-select"
-                        value={response}
-                        onChange={(e) =>
-                          setResponseChoice({
-                            ...responseChoice,
-                            [recId]: e.target.value as 'adopt' | 'adapt' | 'ask',
-                          })
-                        }
-                      >
-                        <option value="adopt">Adopt (lesson and fix)</option>
-                        <option value="adapt">Adapt (propose contrast pair)</option>
-                        <option value="ask">Ask (send open question back)</option>
-                      </select>
                       <input
+                        id={`note-${recId}`}
                         type="text"
                         className="cc-input"
                         aria-label="Message to share with the source team"
                         maxLength={1000}
-                        placeholder="Reply without names, links or private details"
+                        placeholder={
+                          response === 'adapt'
+                            ? 'e.g. Allow distinct authorized captures per shipment; deduplicate per operation'
+                            : response === 'ask'
+                              ? 'e.g. Does this constraint apply to multi-shipment orders?'
+                              : 'Reply without names, links or private details'
+                        }
                         value={note}
                         onChange={(e) =>
                           setResponseNote({ ...responseNote, [recId]: e.target.value })
                         }
                       />
-                      <button
-                        type="button"
-                        className="cc-btn"
-                        onClick={() => handleRespond(recId, response, note)}
-                      >
-                        Confirm & share back
-                      </button>
+
+                      <div className="cc-banner" style={{ margin: '4px 0' }}>
+                        <strong>De-identified preview &amp; audience:</strong>{' '}
+                        <span>
+                          Visible to <strong>{cb.sourceProjectId}</strong> only. Your private
+                          Confluence pages and citations stay in {projectId}.
+                        </span>
+                        {note.trim() ? (
+                          <div className="cc-muted" style={{ marginTop: 4 }}>
+                            Preview ({response || 'no decision yet'}): &ldquo;{note.trim()}&rdquo;
+                          </div>
+                        ) : null}
+                      </div>
+
+                      <div className="cc-row">
+                        <button
+                          type="button"
+                          className="cc-btn cc-btn-primary"
+                          disabled={
+                            !response ||
+                            !note.trim() ||
+                            (response === 'adopt' &&
+                              hasPolicyConflict &&
+                              !conflictAcknowledged[recId])
+                          }
+                          onClick={() =>
+                            handleRespond(recId, response, note, hasPolicyConflict)
+                          }
+                        >
+                          {response === 'adapt'
+                            ? 'Save Adapt & prepare contrast pair'
+                            : 'Confirm & share back'}
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -506,29 +743,38 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                                 : 'cc-lozenge'
                           }
                         >
-                          {cb.contrastPair.status}
+                          {pairStatusLabel(cb.contrastPair.status)}
                         </span>
                       </div>
                       <PairExamples pair={cb.contrastPair} />
                       {!readOnlySample && cb.contrastPair.status === 'proposed' ? (
-                        <button
-                          type="button"
-                          className="cc-btn cc-btn-primary"
-                          onClick={() =>
-                            submit(
-                              () =>
-                                invokeResolver('approveContrastPair', {
-                                  pairId: cb.contrastPair!.id,
-                                  rationaleShared: cb.contrastPair!.rationaleShared ?? '',
-                                }),
-                              'Shared the de-identified pair for source review.',
-                            )
-                          }
-                        >
-                          Approve de-identified pair
-                        </button>
+                        <>
+                          <p className="cc-muted" style={{ margin: '4px 0 8px' }}>
+                            Audience: <strong>{cb.sourceProjectId}</strong> will see only these
+                            de-identified examples and rationale (no private Confluence citations).
+                          </p>
+                          <button
+                            type="button"
+                            className="cc-btn cc-btn-primary"
+                            onClick={() =>
+                              submitForRow(
+                                recId,
+                                () =>
+                                  invokeResolver('approveContrastPair', {
+                                    pairId: cb.contrastPair!.id,
+                                    rationaleShared: cb.contrastPair!.rationaleShared ?? '',
+                                  }),
+                                'Approved and shared the de-identified pair for source review.',
+                              )
+                            }
+                          >
+                            Approve de-identified pair
+                          </button>
+                        </>
                       ) : cb.contrastPair.status === 'receiver_approved' ? (
-                        <p>Waiting for {cb.sourceProjectId} to review this pair in Callbacks.</p>
+                        <p style={{ margin: 0 }}>
+                          Waiting for {cb.sourceProjectId} to review this pair in Team requests.
+                        </p>
                       ) : null}
                     </div>
                   ) : null}
@@ -538,88 +784,152 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
           })
         )}
 
-        {/* Source-side drafts awaiting lead approval */}
+        {/* Source-side drafts awaiting lead approval — send button placed AFTER editable fields, preview, and audience */}
         {drafts.failed ? (
-          <RetryNotice retry={drafts.retry}>Could not load outgoing callbacks.</RetryNotice>
+          <RetryNotice retry={drafts.retry}>Could not load outgoing team requests.</RetryNotice>
         ) : null}
         {drafts.data?.length ? (
           <div style={{ marginTop: 20 }}>
-            <h3 className="cc-section-title">Outgoing callbacks from {projectId}</h3>
-            {drafts.data.map((d) => (
-              <div key={d.id} className="cc-panel">
-                <div className="cc-toolbar" style={{ marginBottom: 4 }}>
-                  <div className="cc-row">
-                    <span className="cc-lozenge">{d.status}</span>
-                    {d.isDemo ? <span className="cc-lozenge">Demo data</span> : null}
-                    <strong>{d.areaName ?? 'Shared area'}</strong>
+            <h3 className="cc-section-title">Outgoing requests from {projectId}</h3>
+            {drafts.data.map((d) => {
+              const dk = `draft:${d.id}`;
+              const currentLesson = editedLesson[d.id] ?? d.lesson;
+              const currentFix = editedFix[d.id] ?? d.proposedFix ?? '';
+              return (
+                <div key={d.id} className="cc-panel">
+                  <div className="cc-toolbar" style={{ marginBottom: 6 }}>
+                    <div className="cc-row">
+                      <span
+                        className={
+                          d.status === 'sent'
+                            ? 'cc-lozenge cc-lozenge-success'
+                            : 'cc-lozenge cc-lozenge-warning'
+                        }
+                      >
+                        {d.status === 'draft'
+                          ? 'Saved draft (not sent)'
+                          : d.status === 'sent'
+                            ? 'Sent to linked teams'
+                            : d.status}
+                      </span>
+                      {d.isDemo ? (
+                        <span className="cc-lozenge">
+                          {readOnlySample ? 'Read-only example' : 'Demo data'}
+                        </span>
+                      ) : null}
+                      <strong>{d.areaName ?? 'Shared area'}</strong>
+                    </div>
                   </div>
-                  {!readOnlySample && d.status === 'draft' ? (
-                    <button
-                      type="button"
-                      className="cc-btn cc-btn-primary"
-                      disabled={!(editedLesson[d.id] ?? d.lesson).trim()}
-                      onClick={() =>
-                        submit(async () => {
-                          await invokeResolver('approveCallback', {
-                            callbackId: d.id,
-                            lesson: (editedLesson[d.id] ?? d.lesson).trim(),
-                            proposedFix: (editedFix[d.id] ?? d.proposedFix ?? '').trim() || null,
-                          });
-                          drafts.retry();
-                        }, 'Callback approved and sent.')
-                      }
-                    >
-                      Approve & send
-                    </button>
+
+                  {rowErrors[dk] ? (
+                    <div role="alert" className="cc-banner cc-banner-danger">
+                      {rowErrors[dk]}
+                    </div>
                   ) : null}
-                </div>
-                {d.status === 'draft' ? (
-                  <div className="cc-draft-fields">
-                    <p className="cc-muted">
-                      A project administrator can send this lesson. Remove names, links and private
-                      details before approval.
-                    </p>
-                    <label htmlFor={'lesson-' + d.id}>Lesson to share</label>
-                    <textarea
-                      className="cc-input"
-                      id={'lesson-' + d.id}
-                      rows={2}
-                      maxLength={600}
-                      value={editedLesson[d.id] ?? d.lesson}
-                      onChange={(event) =>
-                        setEditedLesson({ ...editedLesson, [d.id]: event.target.value })
-                      }
-                    />
-                    <label htmlFor={'fix-' + d.id}>Proposed fix (optional)</label>
-                    <textarea
-                      className="cc-input"
-                      id={'fix-' + d.id}
-                      rows={2}
-                      maxLength={600}
-                      value={editedFix[d.id] ?? d.proposedFix ?? ''}
-                      onChange={(event) =>
-                        setEditedFix({ ...editedFix, [d.id]: event.target.value })
-                      }
-                    />
-                  </div>
-                ) : (
-                  <>
-                    <p>
-                      <strong>Lesson</strong> {d.lesson}
-                    </p>
-                    <p className="cc-muted">Proposed fix · {d.proposedFix ?? 'No fix proposed'}</p>
-                    {d.sharedResponses?.map((reply, index) => (
-                      <div key={reply.sharedAt + index} className="cc-banner">
-                        <strong>
-                          Team response · {reply.response} · {reply.sharedAt.slice(0, 10)}
-                        </strong>
-                        <p>{reply.text}</p>
+                  {rowStatuses[dk] ? (
+                    <div role="status" className="cc-banner">
+                      {rowStatuses[dk]}
+                    </div>
+                  ) : null}
+
+                  {d.status === 'draft' ? (
+                    <div className="cc-draft-fields">
+                      <p className="cc-muted" style={{ margin: 0 }}>
+                        A project administrator can approve and send this de-identified lesson.
+                        Remove names, links, and private details before sending.
+                      </p>
+                      <label htmlFor={'lesson-' + d.id}>Lesson to share</label>
+                      <textarea
+                        className="cc-input"
+                        id={'lesson-' + d.id}
+                        rows={2}
+                        maxLength={600}
+                        disabled={readOnlySample}
+                        value={currentLesson}
+                        onChange={(event) =>
+                          setEditedLesson({ ...editedLesson, [d.id]: event.target.value })
+                        }
+                      />
+                      <label htmlFor={'fix-' + d.id}>Proposed fix (optional — sent separately)</label>
+                      <textarea
+                        className="cc-input"
+                        id={'fix-' + d.id}
+                        rows={2}
+                        maxLength={600}
+                        disabled={readOnlySample}
+                        value={currentFix}
+                        onChange={(event) =>
+                          setEditedFix({ ...editedFix, [d.id]: event.target.value })
+                        }
+                      />
+
+                      {/* De-identified preview & permitted audience BEFORE final send */}
+                      <div className="cc-banner" style={{ margin: '4px 0' }}>
+                        <strong>De-identified preview:</strong>
+                        <div>
+                          <strong>Lesson:</strong> {currentLesson.trim() || '(empty)'}
+                        </div>
+                        <div>
+                          <strong>Proposed fix:</strong> {currentFix.trim() || 'No fix proposed'}
+                        </div>
+                        <div className="cc-muted" style={{ marginTop: 4 }}>
+                          <strong>Permitted audience:</strong> Teams matched to this area with Jira
+                          project access. Raw comments, personal names, and source citations are
+                          never sent.
+                        </div>
                       </div>
-                    ))}
-                  </>
-                )}
-              </div>
-            ))}
+
+                      {!readOnlySample ? (
+                        <div className="cc-row">
+                          <button
+                            type="button"
+                            className="cc-btn cc-btn-primary"
+                            disabled={!currentLesson.trim()}
+                            onClick={() =>
+                              submitForRow(
+                                dk,
+                                async () => {
+                                  await invokeResolver('approveCallback', {
+                                    callbackId: d.id,
+                                    lesson: currentLesson.trim(),
+                                    proposedFix: currentFix.trim() || null,
+                                  });
+                                  drafts.retry();
+                                },
+                                'Request approved and sent to matched teams.',
+                              )
+                            }
+                          >
+                            Approve &amp; send
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="cc-muted">
+                          Read-only example: sending team requests is disabled.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <p>
+                        <strong>Lesson:</strong> {d.lesson}
+                      </p>
+                      <p className="cc-muted">
+                        Proposed fix (separate) · {d.proposedFix ?? 'No fix proposed'}
+                      </p>
+                      {d.sharedResponses?.map((reply, index) => (
+                        <div key={reply.sharedAt + index} className="cc-banner">
+                          <strong>
+                            Approved team reply · {reply.response} · {reply.sharedAt.slice(0, 10)}
+                          </strong>
+                          <p>{reply.text}</p>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+              );
+            })}
           </div>
         ) : null}
       </fieldset>

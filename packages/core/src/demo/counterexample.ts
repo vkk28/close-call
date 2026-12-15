@@ -295,7 +295,7 @@ export const PLAYGROUND_DOMAINS: Record<PlaygroundDomain, PlaygroundDomainSpec> 
       R3: 'Reservation R3 (3 units)',
     },
     defaultSequence: ['R1', 'R1', 'R2'],
-    realRepoPath: 'demo-repo/inventory.py',
+    realRepoPath: 'demo-repo/domains/inventory/inventory.py',
     crossTeamException:
       'Fulfillment split-warehouse rule: a backordered item can require a second distinct reservation on the same order.',
     assertions: [
@@ -340,7 +340,7 @@ export const PLAYGROUND_DOMAINS: Record<PlaygroundDomain, PlaygroundDomainSpec> 
       FL: 'Fall-back DST transition day',
     },
     defaultSequence: ['D1', 'SP'],
-    realRepoPath: 'demo-repo/scheduling.py',
+    realRepoPath: 'demo-repo/domains/scheduling/scheduling.py',
     crossTeamException:
       'Calendar sync rule: retries on DST transition days must remain idempotent without shifting local wall-clock time.',
     assertions: [
