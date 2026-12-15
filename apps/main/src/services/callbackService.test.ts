@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ExposureCheckResponseSchema } from '@close-call/contracts';
+import { ExposureCheckResponseSchema, RespondToCallbackInputSchema } from '@close-call/contracts';
 import { createTestDb, type TestDbHandle } from '../test-utils/sqliteTestDb';
 import { createCallbackService } from './callbackService';
 import { DEFAULT_FV_IDS, DEFAULT_LAYER_IDS } from '../platform/migrations';
@@ -419,6 +419,9 @@ describe('M3 Teamwork Graph fallback, exposure checks, reassess fix, page rechec
 
     let llmCalls = 0;
     let failProposalOnce = true;
+    let returnGeneratedPair = false;
+    const PRIVATE_ADAPT_NOTE =
+      'PRIVATE-OPS-EXCEPTION-9921: preserve manual operator replay triggers in the same hour.';
     const service = createCallbackService({
       db,
       llm: {
@@ -427,6 +430,33 @@ describe('M3 Teamwork Graph fallback, exposure checks, reassess fix, page rechec
           if (failProposalOnce) {
             failProposalOnce = false;
             throw new Error('simulated transient proposal failure');
+          }
+          if (returnGeneratedPair) {
+            return {
+              ok: true,
+              data: {
+                examples: [
+                  {
+                    label: 'Duplicate cron tick blocked',
+                    sequence: ['01:30', '01:30'],
+                    expected: ['01:30'],
+                    sourceRule: 'source_lesson',
+                  },
+                  {
+                    label: 'Distinct second tick preserved',
+                    sequence: ['01:30', '01:35'],
+                    expected: ['01:30', '01:35'],
+                    sourceRule: 'receiver_rule',
+                  },
+                ],
+                sharedAttributes: { hour: '01' },
+                varyingAttribute: 'trigger_time',
+                rationaleShared: PRIVATE_ADAPT_NOTE,
+              },
+              modelUsed: 'mock-large',
+              tokensIn: 10,
+              tokensOut: 10,
+            } as never;
           }
           return { ok: false, budgetExhausted: false, reason: 'External LLM disabled' };
         },
@@ -487,13 +517,14 @@ describe('M3 Teamwork Graph fallback, exposure checks, reassess fix, page rechec
     const inbox = await service.getCallbackInbox('acc_ops', 'OPS');
     const recipientId = inbox.callbacks[0]!.recipientId!;
 
-    // 1. Save Adapt draft team-only (shareBack: false) -> ZERO source-visible replies and ZERO pending pairs
-    const saved = await service.respondToCallback('acc_ops', {
+    // 1. Save Adapt draft omitting shareBack (inherits schema default true) -> service MUST still enforce private save!
+    const parsedAdaptInput = RespondToCallbackInputSchema.parse({
       recipientId,
       response: 'adapt',
-      responseText: 'Preserve manual operator replay triggers in the same hour.',
-      shareBack: false,
+      responseText: PRIVATE_ADAPT_NOTE,
     });
+    expect(parsedAdaptInput.shareBack).toBe(true);
+    const saved = await service.respondToCallback('acc_ops', parsedAdaptInput);
     expect(saved.sharedBackAt).toBeNull();
     expect((await service.getCallbackDrafts('SCHED'))[0]?.sharedResponses).toEqual([]);
     expect(await service.getPendingContrastPairs('acc_sched', 'SCHED')).toEqual([]);
@@ -505,14 +536,15 @@ describe('M3 Teamwork Graph fallback, exposure checks, reassess fix, page rechec
     expect((await service.getCallbackDrafts('SCHED'))[0]?.sharedResponses).toEqual([]);
     expect(await service.getPendingContrastPairs('acc_sched', 'SCHED')).toEqual([]);
 
-    // 3. Retry proposeContrastPair with model unavailable -> neutral editable template (NOT Payments A,A -> A!)
+    // 3. Retry proposeContrastPair with model unavailable -> neutral editable template with EMPTY rationale (never copies private note!)
     const pairA = await service.proposeContrastPair({ actorAccountId: 'acc_ops', recipientId });
     expect(llmCalls).toBe(2);
     expect(pairA.isTemplate).toBe(true);
     expect(pairA.examples[0]!.label).toContain('Editable template');
     expect(JSON.stringify(pairA.examples)).not.toContain('Retry of A');
     expect(JSON.stringify(pairA.examples)).not.toContain('shipment');
-    expect(pairA.rationaleShared).toContain('Preserve manual operator replay triggers');
+    expect(pairA.rationaleShared).toBeNull();
+    expect(JSON.stringify(pairA)).not.toContain(PRIVATE_ADAPT_NOTE);
 
     // Repeat click deduplicates proposed pair instead of creating a second draft row
     const pairRepeat = await service.proposeContrastPair({ actorAccountId: 'acc_ops', recipientId });
@@ -526,10 +558,27 @@ describe('M3 Teamwork Graph fallback, exposure checks, reassess fix, page rechec
     expect((await service.getCallbackDrafts('SCHED'))[0]?.sharedResponses).toEqual([]);
     expect(await service.getPendingContrastPairs('acc_sched', 'SCHED')).toEqual([]);
 
-    // 3. Explicit approval with reviewer-edited examples & shareAdaptNote: true -> exactly 1 approved pair + 1 shared reply
-    const approved = await service.approveContrastPair('acc_ops', {
+    // 4. Reject approval if rationale duplicates the private Adapt note while shareAdaptNote is false
+    await expect(
+      service.approveContrastPair('acc_ops', {
+        pairId: pairA.id,
+        rationaleShared: PRIVATE_ADAPT_NOTE,
+        examples: [
+          { label: 'Duplicate DST tick blocked', sequence: ['01:30', '01:30'], expected: ['01:30'] },
+          {
+            label: 'Distinct manual trigger allowed',
+            sequence: ['01:30', '01:35'],
+            expected: ['01:30', '01:35'],
+          },
+        ],
+        shareAdaptNote: false,
+      }),
+    ).rejects.toThrow(/private Adapt note/i);
+
+    // 5. Explicit approval with shareAdaptNote: false and separate rationale -> private note absent from EVERY source-visible field!
+    const approvedPrivate = await service.approveContrastPair('acc_ops', {
       pairId: pairA.id,
-      rationaleShared: 'Block duplicate DST ticks while permitting distinct manual trigger tokens.',
+      rationaleShared: 'Block duplicate DST ticks while permitting distinct trigger timestamps.',
       examples: [
         { label: 'Duplicate DST tick blocked', sequence: ['01:30', '01:30'], expected: ['01:30'] },
         {
@@ -538,22 +587,58 @@ describe('M3 Teamwork Graph fallback, exposure checks, reassess fix, page rechec
           expected: ['01:30', '01:35'],
         },
       ],
+      shareAdaptNote: false,
+    });
+    expect(approvedPrivate).toEqual({
+      pairId: pairA.id,
+      status: 'receiver_approved',
+      sharedAdaptNote: false,
+    });
+    const sourcePendingUnchecked = await service.getPendingContrastPairs('acc_sched', 'SCHED');
+    const sourceDraftsUnchecked = await service.getCallbackDrafts('SCHED');
+    const sourceInboxUnchecked = await service.getCallbackInbox('acc_sched', 'SCHED');
+    expect(sourcePendingUnchecked).toHaveLength(1);
+    expect(sourceDraftsUnchecked[0]?.sharedResponses).toEqual([]);
+    expect(
+      JSON.stringify({ sourcePendingUnchecked, sourceDraftsUnchecked, sourceInboxUnchecked }),
+    ).not.toContain('PRIVATE-OPS-EXCEPTION-9921');
+    expect(
+      JSON.stringify({ sourcePendingUnchecked, sourceDraftsUnchecked, sourceInboxUnchecked }),
+    ).not.toContain(PRIVATE_ADAPT_NOTE);
+
+    // 6. Generated pair path ALSO starts with empty rationale (never copies private note or model-echoed note),
+    // and explicit approval with shareAdaptNote: true shares 1 approved pair + exactly 1 intended Adapt note.
+    await service.disputeContrastPair('acc_sched', pairA.id);
+    returnGeneratedPair = true;
+    const pairGenerated = await service.proposeContrastPair({
+      actorAccountId: 'acc_ops',
+      recipientId,
+    });
+    expect(pairGenerated.isTemplate).toBe(false);
+    expect(pairGenerated.rationaleShared).toBeNull();
+    expect(JSON.stringify(pairGenerated)).not.toContain('PRIVATE-OPS-EXCEPTION-9921');
+
+    const approvedWithNote = await service.approveContrastPair('acc_ops', {
+      pairId: pairGenerated.id,
+      rationaleShared: 'Deduplicate identical ticks while keeping distinct timestamp triggers.',
+      examples: pairGenerated.examples,
       shareAdaptNote: true,
     });
-    expect(approved).toEqual({
-      pairId: pairA.id,
+    expect(approvedWithNote).toEqual({
+      pairId: pairGenerated.id,
       status: 'receiver_approved',
       sharedAdaptNote: true,
     });
 
     const sourcePending = await service.getPendingContrastPairs('acc_sched', 'SCHED');
     expect(sourcePending).toHaveLength(1);
-    expect(sourcePending[0]?.examples[0]?.label).toBe('Duplicate DST tick blocked');
+    expect(sourcePending[0]?.examples[0]?.label).toBe('Duplicate cron tick blocked');
     expect(sourcePending[0]?.examples[1]?.sequence).toEqual(['01:30', '01:35']);
+    expect(sourcePending[0]?.rationaleShared).not.toContain('PRIVATE-OPS-EXCEPTION-9921');
     const sourceReplies = (await service.getCallbackDrafts('SCHED'))[0]?.sharedResponses;
     expect(sourceReplies).toHaveLength(1);
     expect(sourceReplies?.[0]?.response).toBe('adapt');
-    expect(sourceReplies?.[0]?.text).toContain('Preserve manual operator replay triggers');
+    expect(sourceReplies?.[0]?.text).toBe(PRIVATE_ADAPT_NOTE);
   });
 
   it('P0-3: explains skipped exposure comparison when external AI is disabled and clears stale availability warning after successful reassessment', async () => {

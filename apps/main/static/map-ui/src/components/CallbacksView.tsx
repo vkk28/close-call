@@ -866,8 +866,17 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                             const pair = cb.contrastPair!;
                             const ex0 = pair.examples[0]!;
                             const ex1 = pair.examples[1]!;
+                            const adaptNoteText =
+                              cb.response === 'adapt' ? (cb.responseText ?? adaptDraftSaved[recId] ?? '') : '';
+                            const normalizeNote = (value: string) => value.trim().replace(/\s+/g, ' ');
+                            const initialRationale =
+                              pair.rationaleShared &&
+                              (!adaptNoteText ||
+                                normalizeNote(pair.rationaleShared) !== normalizeNote(adaptNoteText))
+                                ? pair.rationaleShared
+                                : '';
                             const draft = pairDraftEdits[pair.id] ?? {
-                              rationale: pair.rationaleShared ?? '',
+                              rationale: initialRationale,
                               ex0Label: ex0.label,
                               ex0Seq: ex0.sequence.join(', '),
                               ex0Exp: ex0.expected.join(', '),
@@ -893,8 +902,12 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                                 expected: parseTokens(draft.ex1Exp),
                               },
                             ];
-                            const adaptNoteText =
-                              cb.response === 'adapt' ? (cb.responseText ?? adaptDraftSaved[recId] ?? '') : '';
+                            const rationaleDuplicatesPrivateNote = Boolean(
+                              !draft.shareAdaptNote &&
+                                adaptNoteText &&
+                                draft.rationale.trim() &&
+                                normalizeNote(draft.rationale) === normalizeNote(adaptNoteText),
+                            );
                             return (
                               <>
                                 {pair.isTemplate ? (
@@ -961,16 +974,26 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                                     />
                                   </div>
                                   <label htmlFor={`cp-rationale-${pair.id}`}>
-                                    De-identified rationale to share with {cb.sourceProjectId}
+                                    De-identified rationale to share with {cb.sourceProjectId}{' '}
+                                    (required — separate from your private Adapt note)
                                   </label>
                                   <input
                                     id={`cp-rationale-${pair.id}`}
                                     type="text"
                                     className="cc-input"
                                     maxLength={1000}
+                                    placeholder="Explain which failure to block and which valid exception to keep without private team details"
                                     value={draft.rationale}
                                     onChange={(e) => updateDraft({ rationale: e.target.value })}
                                   />
+                                  {rationaleDuplicatesPrivateNote ? (
+                                    <p className="cc-error" role="alert" style={{ margin: '4px 0' }}>
+                                      This rationale matches your private Adapt note while note
+                                      sharing is unchecked. Write a separate de-identified rationale
+                                      or check &ldquo;Also share our Adapt summary note&rdquo;
+                                      below.
+                                    </p>
+                                  ) : null}
                                   {adaptNoteText && !cb.sharedBackAt ? (
                                     <label className="cc-checkbox-row">
                                       <input
@@ -993,9 +1016,21 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                                     pair={{
                                       ...pair,
                                       examples: outgoingExamples,
-                                      rationaleShared: draft.rationale.trim(),
+                                      rationaleShared: draft.rationale.trim() || null,
                                     }}
                                   />
+                                  {!draft.rationale.trim() ? (
+                                    <p className="cc-muted" style={{ margin: '4px 0' }}>
+                                      Write a shareable de-identified rationale above before
+                                      approving.
+                                    </p>
+                                  ) : null}
+                                  {draft.shareAdaptNote && adaptNoteText ? (
+                                    <p style={{ margin: '4px 0' }}>
+                                      <strong>Included Adapt summary note:</strong> &ldquo;
+                                      {adaptNoteText}&rdquo;
+                                    </p>
+                                  ) : null}
                                   <p className="cc-muted" style={{ margin: 0 }}>
                                     Approval shares:{' '}
                                     <strong>
@@ -1011,7 +1046,11 @@ export function CallbacksView({ projectId, readOnlySample = false, sampleData = 
                                 <button
                                   type="button"
                                   className="cc-btn cc-btn-primary"
-                                  disabled={busy || !draft.rationale.trim()}
+                                  disabled={
+                                    busy ||
+                                    !draft.rationale.trim() ||
+                                    rationaleDuplicatesPrivateNote
+                                  }
                                   onClick={() =>
                                     submitForRow(
                                       recId,

@@ -554,10 +554,10 @@ export function createEvidenceService(db: DbClient) {
         )
       : [];
 
-    // Independent ordinary-build verification binds strictly to exact (repoRef, commitSha, ordinary pipeline):
-    // - Explicit ordinary_build signals from report.test_report (using buildState / unwatched failures / complete report)
-    // - Complete verified test_report_checks or matching non-replay signal.build_status
-    // - Partial watched-only reports without explicit ordinary build status stay null (Ordinary build unknown)
+    // Independent ordinary-build verification binds strictly to verified non-replay ordinary builds
+    // on the configured branch with matching (repoRef, commitSha, pipelineUuid).
+    // Commit-only fallbacks are intentionally omitted: raw unresolved build keys (e.g. "-12345"),
+    // replay pipeline statuses, and feature branches on the same commit remain unknown (null).
     const candidateRepos = Array.from(
       new Set(
         [
@@ -573,38 +573,64 @@ export function createEvidenceService(db: DbClient) {
       const pipe = r['pipeline_uuid'] ? String(r['pipeline_uuid']).trim() : '';
       if (repo && pipe) replayPipelineKeys.add(`${repo}\u0000${pipe}`);
     }
+    for (const repoRef of candidateRepos) {
+      const allRepoReplayPipes = await db.queryRows<{ pipeline_uuid: string | null }>(
+        'SELECT pipeline_uuid FROM replays WHERE repo_ref = ? AND pipeline_uuid IS NOT NULL',
+        [repoRef],
+      );
+      for (const rp of allRepoReplayPipes) {
+        const pipe = rp.pipeline_uuid?.trim() ?? '';
+        if (pipe) replayPipelineKeys.add(`${repoRef}\u0000${pipe}`);
+      }
+    }
 
-    const ordinaryBuildByRepoCommit = new Map<
-      string,
-      { passed: boolean | null; totalCases: number | null }
-    >();
+    interface OrdinaryBuildEvidence {
+      passed: boolean | null;
+      buildState: 'SUCCESSFUL' | 'FAILED' | 'STOPPED' | null;
+      totalCases: number | null;
+      passedCases: number | null;
+      skippedCases: number | null;
+    }
+
+    const ordinaryBuildByRepoCommit = new Map<string, OrdinaryBuildEvidence>();
 
     for (const repoRef of candidateRepos) {
-      // 1. Collect explicit non-replay signal.build_status entries for this repo
+      // 1. Index explicit non-replay signal.build_status entries strictly by (repo, commit, pipelineUuid)
       const buildSigRows = await db.queryRows<{ details: unknown }>(
         `SELECT details FROM signals
          WHERE kind = 'build_status' AND product = 'bitbucket' AND source_ref LIKE ?
          ORDER BY occurred_at ASC, id ASC`,
         [`bitbucket:build-status:${repoRef}:%`],
       );
-      const buildStateByPipeline = new Map<string, boolean>();
-      const buildStateByCommit = new Map<string, boolean>();
+      const buildStateByPipeline = new Map<
+        string,
+        {
+          state: 'SUCCESSFUL' | 'FAILED' | 'STOPPED';
+          branch: string | null;
+          isConfiguredMainBranch: boolean | null;
+        }
+      >();
       for (const sRow of buildSigRows) {
         const d = parseJsonCol<{
           repo?: string;
+          branch?: string;
           commit?: string;
           pipelineUuid?: string | null;
           state?: string;
+          isConfiguredMainBranch?: boolean | null;
+          isReplayPipeline?: boolean | null;
         }>(sRow.details, {});
         if (d.repo !== repoRef || !d.commit) continue;
-        if (d.state !== 'SUCCESSFUL' && d.state !== 'FAILED') continue;
+        if (d.isReplayPipeline === true) continue;
+        if (d.state !== 'SUCCESSFUL' && d.state !== 'FAILED' && d.state !== 'STOPPED') continue;
         const pipe = d.pipelineUuid?.trim() ?? '';
-        if (pipe && replayPipelineKeys.has(`${repoRef}\u0000${pipe}`)) continue;
-        const passed = d.state === 'SUCCESSFUL';
-        if (pipe) {
-          buildStateByPipeline.set(`${repoRef}\u0000${d.commit}\u0000${pipe}`, passed);
-        }
-        buildStateByCommit.set(`${repoRef}\u0000${d.commit}`, passed);
+        if (!pipe || replayPipelineKeys.has(`${repoRef}\u0000${pipe}`)) continue;
+        buildStateByPipeline.set(`${repoRef}\u0000${d.commit}\u0000${pipe}`, {
+          state: d.state,
+          branch: typeof d.branch === 'string' && d.branch.trim() ? d.branch.trim() : null,
+          isConfiguredMainBranch:
+            typeof d.isConfiguredMainBranch === 'boolean' ? d.isConfiguredMainBranch : null,
+        });
       }
 
       // 2. Collect authoritative ordinary_build records created by report.test_report
@@ -618,67 +644,144 @@ export function createEvidenceService(db: DbClient) {
       for (const oRow of ordSigRows) {
         const d = parseJsonCol<{
           repo?: string;
+          branch?: string;
           commit?: string;
           pipelineUuid?: string;
+          isConfiguredMainBranch?: boolean;
+          buildState?: 'SUCCESSFUL' | 'FAILED' | 'STOPPED' | null;
           ordinaryBuildPassed?: boolean | null;
           totalCases?: number;
+          passedCases?: number | null;
+          skippedCases?: number | null;
         }>(oRow.details, {});
         if (d.repo !== repoRef || !d.commit || !d.pipelineUuid) continue;
+        if (replayPipelineKeys.has(`${repoRef}\u0000${d.pipelineUuid}`)) continue;
+        const configuredMain =
+          typeof d.isConfiguredMainBranch === 'boolean'
+            ? d.isConfiguredMainBranch
+            : d.branch === 'main' || d.branch === 'master';
+        if (!configuredMain) continue;
+
         authoritativePipes.add(`${repoRef}\u0000${d.pipelineUuid}`);
+        const matchedSig = buildStateByPipeline.get(
+          `${repoRef}\u0000${d.commit}\u0000${d.pipelineUuid}`,
+        );
+        const buildState =
+          d.buildState === 'SUCCESSFUL' || d.buildState === 'FAILED' || d.buildState === 'STOPPED'
+            ? d.buildState
+            : matchedSig && (!matchedSig.branch || !d.branch || matchedSig.branch === d.branch)
+              ? matchedSig.state
+              : null;
         const passed =
-          typeof d.ordinaryBuildPassed === 'boolean' ? d.ordinaryBuildPassed : null;
+          buildState === 'STOPPED'
+            ? null
+            : typeof d.ordinaryBuildPassed === 'boolean'
+              ? d.ordinaryBuildPassed
+              : buildState === 'FAILED'
+                ? false
+                : buildState === 'SUCCESSFUL'
+                  ? true
+                  : null;
         const totalCases =
           typeof d.totalCases === 'number' && Number.isInteger(d.totalCases) && d.totalCases > 0
             ? d.totalCases
             : null;
-        ordinaryBuildByRepoCommit.set(`${repoRef}\u0000${d.commit}`, { passed, totalCases });
+        const passedCases =
+          typeof d.passedCases === 'number' && Number.isInteger(d.passedCases) && d.passedCases >= 0
+            ? d.passedCases
+            : null;
+        const skippedCases =
+          typeof d.skippedCases === 'number' &&
+          Number.isInteger(d.skippedCases) &&
+          d.skippedCases >= 0
+            ? d.skippedCases
+            : null;
+
+        ordinaryBuildByRepoCommit.set(`${repoRef}\u0000${d.commit}`, {
+          passed,
+          buildState,
+          totalCases,
+          passedCases,
+          skippedCases,
+        });
       }
 
       // 3. Reconcile legacy / direct test_report_checks rows without authoritative ordinary_build signals
       const checkRows = await db.queryRows<{
+        branch: string;
         commit_sha: string;
         pipeline_uuid: string;
         total_cases: number;
         present: unknown;
         failed: unknown;
       }>(
-        `SELECT commit_sha, pipeline_uuid, total_cases, present, failed
+        `SELECT branch, commit_sha, pipeline_uuid, total_cases, present, failed
          FROM test_report_checks
          WHERE repo_ref = ?
          ORDER BY checked_at ASC, id ASC`,
         [repoRef],
       );
       for (const chk of checkRows) {
+        const branch = String(chk.branch ?? '').trim();
         const sha = String(chk.commit_sha ?? '').trim();
         const pipe = String(chk.pipeline_uuid ?? '').trim();
-        if (!sha) continue;
-        if (pipe && authoritativePipes.has(`${repoRef}\u0000${pipe}`)) continue;
+        if (!sha || !pipe) continue;
+        if (replayPipelineKeys.has(`${repoRef}\u0000${pipe}`)) continue;
+        if (authoritativePipes.has(`${repoRef}\u0000${pipe}`)) continue;
+        if (branch !== 'main' && branch !== 'master') continue;
+
         const presentArr = parseJsonCol<string[]>(chk.present, []);
         const failedArr = parseJsonCol<string[]>(chk.failed, []);
         const totalCases = Number(chk.total_cases ?? 0);
         const key = `${repoRef}\u0000${sha}`;
+        const matchedSig = buildStateByPipeline.get(`${repoRef}\u0000${sha}\u0000${pipe}`);
+        const sigState =
+          matchedSig && (!matchedSig.branch || matchedSig.branch === branch)
+            ? matchedSig.state
+            : null;
 
-        if (failedArr.length > 0) {
+        if (sigState === 'STOPPED') {
+          ordinaryBuildByRepoCommit.set(key, {
+            passed: null,
+            buildState: 'STOPPED',
+            totalCases: totalCases > 0 ? totalCases : null,
+            passedCases: null,
+            skippedCases: null,
+          });
+        } else if (failedArr.length > 0 || sigState === 'FAILED') {
           ordinaryBuildByRepoCommit.set(key, {
             passed: false,
+            buildState: 'FAILED',
             totalCases: totalCases > 0 ? totalCases : null,
+            passedCases: null,
+            skippedCases: null,
           });
-        } else if (pipe && buildStateByPipeline.has(`${repoRef}\u0000${sha}\u0000${pipe}`)) {
+        } else if (sigState === 'SUCCESSFUL') {
+          // Legacy row paired with SUCCESSFUL pipeline status does not prove zero skipped cases.
           ordinaryBuildByRepoCommit.set(key, {
-            passed: buildStateByPipeline.get(`${repoRef}\u0000${sha}\u0000${pipe}`)!,
+            passed: true,
+            buildState: 'SUCCESSFUL',
             totalCases: totalCases > 0 ? totalCases : null,
+            passedCases: null,
+            skippedCases: null,
           });
         } else if (totalCases > 0 && presentArr.length === totalCases) {
-          ordinaryBuildByRepoCommit.set(key, { passed: true, totalCases });
+          // Legacy complete row with zero failures: preserve passed=true without fabricating skipped-free N-of-N.
+          ordinaryBuildByRepoCommit.set(key, {
+            passed: true,
+            buildState: null,
+            totalCases,
+            passedCases: null,
+            skippedCases: null,
+          });
         } else if (!ordinaryBuildByRepoCommit.has(key)) {
-          ordinaryBuildByRepoCommit.set(key, { passed: null, totalCases: null });
-        }
-      }
-
-      // 4. Fall back to explicit non-replay build_status if no test_report_checks existed for that commit
-      for (const [rcKey, passed] of buildStateByCommit.entries()) {
-        if (!ordinaryBuildByRepoCommit.has(rcKey)) {
-          ordinaryBuildByRepoCommit.set(rcKey, { passed, totalCases: null });
+          ordinaryBuildByRepoCommit.set(key, {
+            passed: null,
+            buildState: null,
+            totalCases: null,
+            passedCases: null,
+            skippedCases: null,
+          });
         }
       }
     }
@@ -723,11 +826,33 @@ export function createEvidenceService(db: DbClient) {
             : provenance === 'recorded'
               ? decoded.normal.recordedNormalBuildPassed
               : null;
+        const ordinaryBuildState =
+          verifiedOrd !== undefined
+            ? verifiedOrd.buildState
+            : provenance === 'recorded' && decoded.normal.recordedNormalBuildPassed === true
+              ? 'SUCCESSFUL'
+              : null;
         const ordinaryTotalCases =
           verifiedOrd !== undefined
             ? verifiedOrd.totalCases
             : provenance === 'recorded'
               ? decoded.normal.recordedOrdinaryTotalCases
+              : null;
+        const ordinaryPassedCases =
+          verifiedOrd !== undefined
+            ? verifiedOrd.passedCases
+            : provenance === 'recorded' &&
+                decoded.normal.recordedNormalBuildPassed === true &&
+                decoded.normal.recordedOrdinaryTotalCases !== null
+              ? decoded.normal.recordedOrdinaryTotalCases
+              : null;
+        const ordinarySkippedCases =
+          verifiedOrd !== undefined
+            ? verifiedOrd.skippedCases
+            : provenance === 'recorded' &&
+                decoded.normal.recordedNormalBuildPassed === true &&
+                decoded.normal.recordedOrdinaryTotalCases !== null
+              ? 0
               : null;
 
         targetBucket.push({
@@ -738,7 +863,10 @@ export function createEvidenceService(db: DbClient) {
           challengeRevision: rowRev,
           repoRef,
           normalBuildPassed,
+          ordinaryBuildState,
           ordinaryTotalCases,
+          ordinaryPassedCases,
+          ordinarySkippedCases,
           challengeResult: decoded.normal.challengeResult,
           path: 'normal',
           testsSelected: decoded.normal.testsSelected,
@@ -760,7 +888,10 @@ export function createEvidenceService(db: DbClient) {
           challengeRevision: rowRev,
           repoRef,
           normalBuildPassed: null,
+          ordinaryBuildState: null,
           ordinaryTotalCases: null,
+          ordinaryPassedCases: null,
+          ordinarySkippedCases: null,
           challengeResult: decoded.direct.challengeResult,
           path: 'direct',
           testsSelected: decoded.direct.testsSelected,
@@ -782,7 +913,10 @@ export function createEvidenceService(db: DbClient) {
           challengeRevision: rowRev,
           repoRef,
           normalBuildPassed: null,
+          ordinaryBuildState: null,
           ordinaryTotalCases: null,
+          ordinaryPassedCases: null,
+          ordinarySkippedCases: null,
           challengeResult: decoded.local.challengeResult,
           path: 'local',
           testsSelected: decoded.local.testsSelected,

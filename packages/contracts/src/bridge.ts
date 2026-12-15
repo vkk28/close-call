@@ -58,6 +58,8 @@ export const BridgeSignalBuildStatusSchema = z.object({
   commit: z.string().min(4).max(64),
   state: z.enum(['INPROGRESS', 'SUCCESSFUL', 'FAILED', 'STOPPED']),
   pipelineUuid: z.string().max(64).nullable().optional(),
+  isConfiguredMainBranch: z.boolean().optional(),
+  isReplayPipeline: z.boolean().optional(),
   prId: z.string().max(64).nullable().optional(),
   diffHunk: z.string().max(8192).nullable().optional(),
 });
@@ -90,6 +92,9 @@ export const BridgeReportTestReportSchema = z.object({
   buildState: z.enum(['SUCCESSFUL', 'FAILED', 'STOPPED']).optional(),
   ordinaryBuildPassed: z.boolean().optional(),
   unwatchedFailureCount: z.number().int().min(0).optional(),
+  passedCases: z.number().int().min(0).optional(),
+  skippedCases: z.number().int().min(0).optional(),
+  isConfiguredMainBranch: z.boolean().optional(),
   isPullRequest: z.boolean().optional(),
   prId: z.string().max(64).nullable().optional(),
 });

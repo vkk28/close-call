@@ -552,12 +552,12 @@ describe('Bridge replay recovery, weakened assertions, investigation, timeline, 
     const invPartial = await evidence.investigateProtectionLoss('01HOLE_STRAT_001');
     expect(invPartial?.revisions.every((r) => r.normalBuildPassed === null)).toBe(true);
 
-    // Once complete verified ordinary test reports exist for both commits, normalBuildPassed becomes true
+    // Once complete verified ordinary test reports exist for both commits (distinct from replay pipelines), normalBuildPassed becomes true
     await db.execute(
       `INSERT INTO test_report_checks
        (id, repo_ref, branch, commit_sha, pipeline_uuid, total_cases, present, missing, failed, checked_at)
-       VALUES ('01TRC_1', 'ws/billing', 'main', 'sha_pass_01', '{pipe-pass-01}', 2, '["tests/test_retry.py::test_dup","tests/test_retry.py::test_split"]', '[]', '[]', '2026-12-10 01:00:00.000'),
-              ('01TRC_2', 'ws/billing', 'main', 'sha_weak_02', '{pipe-weak-02}', 2, '["tests/test_retry.py::test_dup","tests/test_retry.py::test_split"]', '[]', '[]', '2026-12-10 02:00:00.000')`,
+       VALUES ('01TRC_1', 'ws/billing', 'main', 'sha_pass_01', '{pipe-ord-pass-01}', 2, '["tests/test_retry.py::test_dup","tests/test_retry.py::test_split"]', '[]', '[]', '2026-12-10 01:00:00.000'),
+              ('01TRC_2', 'ws/billing', 'main', 'sha_weak_02', '{pipe-ord-weak-02}', 2, '["tests/test_retry.py::test_dup","tests/test_retry.py::test_split"]', '[]', '[]', '2026-12-10 02:00:00.000')`,
     );
     const inv = await evidence.investigateProtectionLoss('01HOLE_STRAT_001');
     expect(inv?.mechanism).toBe('assertion_weakened');

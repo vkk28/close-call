@@ -402,160 +402,194 @@ export async function onBuildStatus(event: Record<string, unknown>) {
   const buildNumberMatch = buildUrl.match(/\/pipelines\/results\/(\d+)\b/);
   const buildNumber = buildNumberMatch?.[1] ? Number(buildNumberMatch[1]) : null;
 
+  await rememberTrackedRepo({ workspace, repo, repoRef });
+
+  // Only process completed/stopped builds on the configured main branch; never emit
+  // ordinary-build signals for unrelated feature branches or unresolved raw build keys
+  // before confirming pipeline identity and ruling out custom replay pipelines.
+  if (
+    branch !== cfg.mainBranch ||
+    (state !== 'SUCCESSFUL' && state !== 'FAILED' && state !== 'STOPPED') ||
+    (!pipelineKey && buildNumber === null)
+  ) {
+    return { ok: true };
+  }
+
+  let resolvedPipelineUuid = pipelineKey;
+  let matchedPipelineCustomPattern: string | null = null;
+  let steps = resolvedPipelineUuid
+    ? await fetchPipelineSteps(workspace, repo, resolvedPipelineUuid)
+    : null;
+
+  // Live Bitbucket build-status events often send a build key (e.g. "-12345") instead of
+  // the pipeline UUID; resolve the real pipeline UUID from recent pipelines by build number
+  // (or uniquely matching branch+commit) before emitting any bridge status or report.
+  if (!steps) {
+    const recent = await fetchRecentPipelines(workspace, repo, 15);
+    let matched =
+      buildNumber !== null ? recent.find((p) => p.buildNumber === buildNumber) : undefined;
+    if (!matched) {
+      const sameCommit = recent.filter(
+        (p) => p.stateName === 'COMPLETED' && p.branch === cfg.mainBranch && p.commitSha === commit,
+      );
+      matched =
+        sameCommit.find((p) => p.customPattern === 'close-call-replay') ??
+        (sameCommit.length === 1 ? sameCommit[0] : undefined);
+    }
+    if (matched) {
+      resolvedPipelineUuid = matched.uuid;
+      matchedPipelineCustomPattern = matched.customPattern;
+      steps = await fetchPipelineSteps(workspace, repo, resolvedPipelineUuid);
+    }
+  }
+
+  if (!steps || !resolvedPipelineUuid) return { ok: true };
+
+  const isReplayPipeline =
+    matchedPipelineCustomPattern === 'close-call-replay' ||
+    steps.some((s) => /^Close Call replay/i.test(s.name));
+
+  // Custom `close-call-replay` pipeline: never emit as ordinary build_status; collect variant steps instead.
+  if (isReplayPipeline) {
+    if (state === 'SUCCESSFUL' || state === 'FAILED') {
+      await collectAndSubmitReplayResults({
+        workspace,
+        repo,
+        repoRef,
+        commit,
+        pipelineUuid: resolvedPipelineUuid,
+        steps,
+        cfg,
+      });
+    }
+    return { ok: true };
+  }
+
+  // Confirmed ordinary build on the configured main branch with resolved pipeline UUID.
   await sendBridgeMessage(
     {
       type: 'signal.build_status',
       sentAt: new Date().toISOString(),
-      payload: { repo: repoRef, branch, commit, state, pipelineUuid: pipelineKey || null },
+      payload: {
+        repo: repoRef,
+        branch,
+        commit,
+        state,
+        pipelineUuid: resolvedPipelineUuid,
+        isConfiguredMainBranch: true,
+        isReplayPipeline: false,
+      },
     },
     cfg,
   );
 
-  await rememberTrackedRepo({ workspace, repo, repoRef });
+  // Test-report watch on completed/stopped main-branch ordinary builds (section 7.3 + #1/#17)
+  const lookup = await sendBridgeMessage<{ tests?: Array<{ identifier: string }> }>(
+    {
+      type: 'lookup.safeguards',
+      sentAt: new Date().toISOString(),
+      payload: { repo: repoRef },
+    },
+    cfg,
+  );
+  const watchedIds = new Set((lookup.data?.tests ?? []).map((t) => t.identifier));
+  if (watchedIds.size > 0) {
+    let totalCases = 0;
+    let passedCases = 0;
+    let skippedCases = 0;
+    let unwatchedFailureCount = 0;
+    const matchingCases: Array<{ id: string; status: 'passed' | 'failed' | 'skipped' | 'error' }> = [];
 
-  // Test-report watch & replay collection on completed main-branch builds (section 7.3 + #1/#17)
-  if ((state === 'SUCCESSFUL' || state === 'FAILED') && branch === cfg.mainBranch && (pipelineKey || buildNumber !== null)) {
-    const lookup = await sendBridgeMessage<{ tests?: Array<{ identifier: string }> }>(
+    for (const step of steps) {
+      const cases = await fetchStepTestCases(workspace, repo, resolvedPipelineUuid, step.uuid);
+      if (cases === null) return { ok: true };
+      totalCases += cases.length;
+      for (const c of cases) {
+        if (c.status === 'passed') passedCases += 1;
+        else if (c.status === 'skipped') skippedCases += 1;
+        if (watchedIds.has(c.id)) {
+          matchingCases.push(c);
+        } else if (c.status === 'failed' || c.status === 'error') {
+          unwatchedFailureCount += 1;
+        }
+      }
+    }
+
+    // Bitbucket's test_reports/test_cases API omits passed tests (while returning failed/skipped);
+    // when no passed or skipped cases appeared from that endpoint, check each step's structured
+    // CLOSE_CALL_JUNIT_SUMMARY line.
+    if (passedCases === 0 && skippedCases === 0) {
+      let logTotal = 0;
+      let logPassed = 0;
+      let logUnwatchedFailures = 0;
+      const logMatching: Array<{ id: string; status: 'passed' | 'failed' | 'skipped' | 'error' }> = [];
+      for (const step of steps) {
+        const summary = await fetchStepJunitSummary(workspace, repo, resolvedPipelineUuid, step.uuid);
+        if (!summary) continue;
+        const failSet = new Set(summary.failedTests);
+        logTotal += summary.testsSelected.length;
+        for (const id of summary.testsSelected) {
+          const failed = failSet.has(id);
+          if (!failed) logPassed += 1;
+          if (watchedIds.has(id)) {
+            logMatching.push({ id, status: failed ? 'failed' : 'passed' });
+          } else if (failed) {
+            logUnwatchedFailures += 1;
+          }
+        }
+      }
+      if (logTotal > 0) {
+        totalCases = logTotal;
+        passedCases = logPassed;
+        skippedCases = 0;
+        unwatchedFailureCount = logUnwatchedFailures;
+        matchingCases.length = 0;
+        matchingCases.push(...logMatching);
+      }
+    }
+
+    console.info(
+      JSON.stringify({
+        event: 'close_call.onBuildStatus.test_report',
+        repo: repoRef,
+        branch,
+        pipelineUuid: resolvedPipelineUuid,
+        totalCases,
+        passedCases,
+        skippedCases,
+        matchedCount: matchingCases.length,
+        unwatchedFailureCount,
+        buildState: state,
+      }),
+    );
+
+    const reported = await sendBridgeMessage(
       {
-        type: 'lookup.safeguards',
+        type: 'report.test_report',
         sentAt: new Date().toISOString(),
-        payload: { repo: repoRef },
+        payload: {
+          repo: repoRef,
+          branch,
+          commit,
+          pipelineUuid: resolvedPipelineUuid,
+          totalCases,
+          cases: matchingCases,
+          passedCases,
+          skippedCases,
+          unwatchedFailureCount,
+          buildState: state,
+          isConfiguredMainBranch: true,
+        },
       },
       cfg,
     );
-    const watchedIds = new Set((lookup.data?.tests ?? []).map((t) => t.identifier));
-    if (watchedIds.size > 0) {
-      let resolvedPipelineUuid = pipelineKey;
-      let steps = resolvedPipelineUuid
-        ? await fetchPipelineSteps(workspace, repo, resolvedPipelineUuid)
-        : null;
-
-      // Live Bitbucket build-status events often send a build key (e.g. "-12345") instead of
-      // the pipeline UUID; resolve the real pipeline UUID from recent pipelines by build number or commit.
-      if (!steps) {
-        const recent = await fetchRecentPipelines(workspace, repo, 15);
-        const matched =
-          (buildNumber !== null ? recent.find((p) => p.buildNumber === buildNumber) : undefined) ??
-          recent.find(
-            (p) =>
-              p.stateName === 'COMPLETED' &&
-              p.branch === branch &&
-              p.commitSha === commit &&
-              p.customPattern === 'close-call-replay',
-          ) ??
-          recent.find(
-            (p) =>
-              p.stateName === 'COMPLETED' &&
-              p.branch === branch &&
-              p.commitSha === commit,
-          );
-        if (matched) {
-          resolvedPipelineUuid = matched.uuid;
-          steps = await fetchPipelineSteps(workspace, repo, resolvedPipelineUuid);
-        }
-      }
-
-      if (!steps || !resolvedPipelineUuid) return { ok: true };
-
-      // Custom `close-call-replay` pipeline: collect all variant steps and send signed report.replay_result!
-      if (steps.some((s) => /^Close Call replay/i.test(s.name))) {
-        await collectAndSubmitReplayResults({
-          workspace,
-          repo,
-          repoRef,
-          commit,
-          pipelineUuid: resolvedPipelineUuid,
-          steps,
-          cfg,
-        });
-        return { ok: true };
-      }
-
-      let totalCases = 0;
-      let unwatchedFailureCount = 0;
-      const matchingCases: Array<{ id: string; status: 'passed' | 'failed' | 'skipped' | 'error' }> = [];
-      let sawPassedCase = false;
-
-      for (const step of steps) {
-        const cases = await fetchStepTestCases(workspace, repo, resolvedPipelineUuid, step.uuid);
-        if (cases === null) return { ok: true };
-        totalCases += cases.length;
-        for (const c of cases) {
-          if (c.status === 'passed') sawPassedCase = true;
-          if (watchedIds.has(c.id)) {
-            matchingCases.push(c);
-          } else if (c.status === 'failed' || c.status === 'error') {
-            unwatchedFailureCount += 1;
-          }
-        }
-      }
-
-      // Bitbucket's test_reports/test_cases API omits passed tests; when no passed cases
-      // appeared from that endpoint, check each step's structured CLOSE_CALL_JUNIT_SUMMARY line.
-      if (!sawPassedCase) {
-        let logTotal = 0;
-        let logUnwatchedFailures = 0;
-        const logMatching: Array<{ id: string; status: 'passed' | 'failed' | 'skipped' | 'error' }> = [];
-        for (const step of steps) {
-          const summary = await fetchStepJunitSummary(workspace, repo, resolvedPipelineUuid, step.uuid);
-          if (!summary) continue;
-          const failSet = new Set(summary.failedTests);
-          logTotal += summary.testsSelected.length;
-          for (const id of summary.testsSelected) {
-            if (watchedIds.has(id)) {
-              logMatching.push({ id, status: failSet.has(id) ? 'failed' : 'passed' });
-            } else if (failSet.has(id)) {
-              logUnwatchedFailures += 1;
-            }
-          }
-        }
-        if (logTotal > 0) {
-          totalCases = logTotal;
-          unwatchedFailureCount = logUnwatchedFailures;
-          matchingCases.length = 0;
-          matchingCases.push(...logMatching);
-        }
-      }
-
-      const buildState = state === 'SUCCESSFUL' || state === 'FAILED' ? state : undefined;
-      console.info(
-        JSON.stringify({
-          event: 'close_call.onBuildStatus.test_report',
-          repo: repoRef,
-          branch,
-          pipelineUuid: resolvedPipelineUuid,
-          totalCases,
-          matchedCount: matchingCases.length,
-          unwatchedFailureCount,
-          buildState: buildState ?? null,
-        }),
-      );
-
-      const reported = await sendBridgeMessage(
-        {
-          type: 'report.test_report',
-          sentAt: new Date().toISOString(),
-          payload: {
-            repo: repoRef,
-            branch,
-            commit,
-            pipelineUuid: resolvedPipelineUuid,
-            totalCases,
-            cases: matchingCases,
-            unwatchedFailureCount,
-            ...(buildState ? { buildState } : {}),
-          },
-        },
-        cfg,
-      );
-      if (reported.ok) {
-        await rememberTrackedRepo({
-          workspace,
-          repo,
-          repoRef,
-          lastReportedMainPipeline: resolvedPipelineUuid,
-        });
-      }
+    if (reported.ok) {
+      await rememberTrackedRepo({
+        workspace,
+        repo,
+        repoRef,
+        lastReportedMainPipeline: resolvedPipelineUuid,
+      });
     }
   }
 
@@ -809,6 +843,8 @@ export async function onDailyScheduled() {
         const steps = await fetchPipelineSteps(r.workspace, r.repo, latestMain.uuid);
         if (steps && !steps.some((s) => /^Close Call replay/i.test(s.name))) {
           let totalCases = 0;
+          let passedCases = 0;
+          let skippedCases = 0;
           let unwatchedFailureCount = 0;
           let complete = true;
           const matchingCases: Array<{
@@ -823,11 +859,45 @@ export async function onDailyScheduled() {
             }
             totalCases += cases.length;
             for (const c of cases) {
+              if (c.status === 'passed') passedCases += 1;
+              else if (c.status === 'skipped') skippedCases += 1;
               if (watchedIds.has(c.id)) {
                 matchingCases.push(c);
               } else if (c.status === 'failed' || c.status === 'error') {
                 unwatchedFailureCount += 1;
               }
+            }
+          }
+          if (complete && passedCases === 0 && skippedCases === 0) {
+            let logTotal = 0;
+            let logPassed = 0;
+            let logUnwatchedFailures = 0;
+            const logMatching: Array<{
+              id: string;
+              status: 'passed' | 'failed' | 'skipped' | 'error';
+            }> = [];
+            for (const step of steps) {
+              const summary = await fetchStepJunitSummary(r.workspace, r.repo, latestMain.uuid, step.uuid);
+              if (!summary) continue;
+              const failSet = new Set(summary.failedTests);
+              logTotal += summary.testsSelected.length;
+              for (const id of summary.testsSelected) {
+                const failed = failSet.has(id);
+                if (!failed) logPassed += 1;
+                if (watchedIds.has(id)) {
+                  logMatching.push({ id, status: failed ? 'failed' : 'passed' });
+                } else if (failed) {
+                  logUnwatchedFailures += 1;
+                }
+              }
+            }
+            if (logTotal > 0) {
+              totalCases = logTotal;
+              passedCases = logPassed;
+              skippedCases = 0;
+              unwatchedFailureCount = logUnwatchedFailures;
+              matchingCases.length = 0;
+              matchingCases.push(...logMatching);
             }
           }
           if (complete) {
@@ -848,7 +918,10 @@ export async function onDailyScheduled() {
                   pipelineUuid: latestMain.uuid,
                   totalCases,
                   cases: matchingCases,
+                  passedCases,
+                  skippedCases,
                   unwatchedFailureCount,
+                  isConfiguredMainBranch: true,
                   ...(recoveredBuildState ? { buildState: recoveredBuildState } : {}),
                 },
               },

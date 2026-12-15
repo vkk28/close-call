@@ -136,8 +136,11 @@ describe('Bitbucket report integrity', () => {
         repo: 'ws/repo',
         totalCases: 2,
         cases: [{ id: 'class::watched', status: 'passed' }],
+        passedCases: 1,
+        skippedCases: 0,
         unwatchedFailureCount: 1,
         buildState: 'FAILED',
+        isConfiguredMainBranch: true,
       },
     });
   });
@@ -206,6 +209,7 @@ describe('Bitbucket report integrity', () => {
       );
 
     await onBuildStatus(event);
+    expect(sent().some((m) => m.type === 'signal.build_status')).toBe(false);
     const replayMsg = sent().find((m) => m.type === 'report.replay_result');
     expect(replayMsg).toBeDefined();
     expect(replayMsg.payload).toMatchObject({
@@ -402,6 +406,8 @@ describe('Bitbucket report integrity', () => {
       },
     });
 
+    // Replay pipeline resolved from raw key "-98765" must NEVER emit an ordinary signal.build_status
+    expect(sent().some((m) => m.type === 'signal.build_status')).toBe(false);
     const replayMsg = sent().find((m) => m.type === 'report.replay_result');
     expect(replayMsg).toBeDefined();
     expect(replayMsg.payload).toMatchObject({
@@ -451,6 +457,153 @@ describe('Bitbucket report integrity', () => {
     expect(sent().at(-1)).toMatchObject({
       type: 'lookup.relevance',
       payload: { repo: 'ws/repo', commit: '2222bbbb', changedPaths: ['tests/test_operations.py'] },
+    });
+  });
+
+  it('Pre-freeze #2: suppresses unresolved raw keys and feature branches, preserves STOPPED and skipped counts in both event delivery and scheduled recovery', async () => {
+    // 1. Unresolved raw build key "-12345" emits ZERO bridge status/reports
+    fakes.asApp
+      .mockResolvedValueOnce(response({}, 404)) // fetchPipelineSteps('-12345') fails
+      .mockResolvedValueOnce(response({ values: [] })); // fetchRecentPipelines empty
+    await onBuildStatus({
+      ...event,
+      buildStatus: { state: 'SUCCESSFUL', refName: 'main', key: '-12345', commit: { hash: 'sha_raw' } },
+    });
+    expect(sent()).toEqual([]);
+
+    // 2. Feature branch on the same commit emits ZERO bridge status/reports
+    fakes.asApp.mockResolvedValueOnce(response({ full_name: 'ws/repo' }));
+    await onBuildStatus({
+      ...event,
+      buildStatus: { state: 'SUCCESSFUL', refName: 'feature/retry', key: '{pipe-feat}', commit: { hash: 'sha_raw' } },
+    });
+    expect(sent()).toEqual([]);
+
+    // 3. Stopped ordinary main-branch pipeline with 1 passing test sends buildState: 'STOPPED'
+    fakes.asApp
+      .mockResolvedValueOnce(response({ full_name: 'ws/repo' }))
+      .mockResolvedValueOnce(response({ values: [{ uuid: 'st-stop', name: 'Run tests' }] }))
+      .mockResolvedValueOnce(
+        response({ values: [{ name: 'watched', class_name: 'class', status: 'PASSED' }] }),
+      );
+    await onBuildStatus({
+      ...event,
+      buildStatus: { state: 'STOPPED', refName: 'main', key: '{pipe-stop}', commit: { hash: 'sha_stop' } },
+    });
+    expect(sent().at(-1)).toMatchObject({
+      type: 'report.test_report',
+      payload: {
+        pipelineUuid: '{pipe-stop}',
+        totalCases: 1,
+        passedCases: 1,
+        skippedCases: 0,
+        buildState: 'STOPPED',
+        isConfiguredMainBranch: true,
+      },
+    });
+
+    // 4. Successful ordinary main-branch pipeline with 1 skipped test reports skippedCases: 1, passedCases: 0
+    fakes.send.mockClear();
+    fakes.asApp
+      .mockResolvedValueOnce(response({ full_name: 'ws/repo' }))
+      .mockResolvedValueOnce(response({ values: [{ uuid: 'st-skip', name: 'Run tests' }] }))
+      .mockResolvedValueOnce(
+        response({ values: [{ name: 'watched', class_name: 'class', status: 'SKIPPED' }] }),
+      );
+    await onBuildStatus({
+      ...event,
+      buildStatus: { state: 'SUCCESSFUL', refName: 'main', key: '{pipe-skip}', commit: { hash: 'sha_skip' } },
+    });
+    expect(sent().at(-1)).toMatchObject({
+      type: 'report.test_report',
+      payload: {
+        pipelineUuid: '{pipe-skip}',
+        totalCases: 1,
+        passedCases: 0,
+        skippedCases: 1,
+        cases: [{ id: 'class::watched', status: 'skipped' }],
+        buildState: 'SUCCESSFUL',
+        isConfiguredMainBranch: true,
+      },
+    });
+
+    // 5. Scheduled recovery also preserves STOPPED and skipped counts separately
+    fakes.store.set('cc.bridge.trackedRepos.v1', [
+      { workspace: '{workspace}', repo: '{repo}', repoRef: 'ws/repo', lastReportedMainPipeline: '{old}' },
+    ]);
+    fakes.send.mockReset();
+    fakes.send
+      .mockResolvedValueOnce(response({ pendingReplays: [] }))
+      .mockResolvedValueOnce(response({ tests: [{ identifier: 'class::watched' }] }))
+      .mockResolvedValueOnce(response({ accepted: true }));
+    fakes.asApp.mockReset();
+    fakes.asApp
+      .mockResolvedValueOnce(
+        response({
+          values: [
+            {
+              uuid: '{pipe-rec-skip}',
+              state: { name: 'COMPLETED', result: { name: 'SUCCESSFUL' } },
+              target: { ref_name: 'main', commit: { hash: 'sha_rec_skip' } },
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(response({ values: [{ uuid: 's-rec-1', name: 'Run pytest' }] }))
+      .mockResolvedValueOnce(
+        response({ values: [{ name: 'watched', class_name: 'class', status: 'SKIPPED' }] }),
+      );
+
+    const recSkip = await onDailyScheduled();
+    expect(recSkip).toEqual({ ok: true, recoveredReplays: 0, recoveredBuilds: 1 });
+    expect(sent().at(-1)).toMatchObject({
+      type: 'report.test_report',
+      payload: {
+        pipelineUuid: '{pipe-rec-skip}',
+        totalCases: 1,
+        passedCases: 0,
+        skippedCases: 1,
+        buildState: 'SUCCESSFUL',
+        isConfiguredMainBranch: true,
+      },
+    });
+
+    // Scheduled recovery for STOPPED pipeline with 1 passing test
+    fakes.send.mockReset();
+    fakes.send
+      .mockResolvedValueOnce(response({ pendingReplays: [] }))
+      .mockResolvedValueOnce(response({ tests: [{ identifier: 'class::watched' }] }))
+      .mockResolvedValueOnce(response({ accepted: true }));
+    fakes.asApp.mockReset();
+    fakes.asApp
+      .mockResolvedValueOnce(
+        response({
+          values: [
+            {
+              uuid: '{pipe-rec-stop}',
+              state: { name: 'COMPLETED', result: { name: 'STOPPED' } },
+              target: { ref_name: 'main', commit: { hash: 'sha_rec_stop' } },
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(response({ values: [{ uuid: 's-rec-2', name: 'Run pytest' }] }))
+      .mockResolvedValueOnce(
+        response({ values: [{ name: 'watched', class_name: 'class', status: 'PASSED' }] }),
+      );
+
+    const recStop = await onDailyScheduled();
+    expect(recStop).toEqual({ ok: true, recoveredReplays: 0, recoveredBuilds: 1 });
+    expect(sent().at(-1)).toMatchObject({
+      type: 'report.test_report',
+      payload: {
+        pipelineUuid: '{pipe-rec-stop}',
+        totalCases: 1,
+        passedCases: 1,
+        skippedCases: 0,
+        buildState: 'STOPPED',
+        isConfiguredMainBranch: true,
+      },
     });
   });
 });

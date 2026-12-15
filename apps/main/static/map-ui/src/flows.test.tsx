@@ -1381,6 +1381,102 @@ describe('P0 & P1 UI/UX regression checks', () => {
     expect(text(tree.root)).not.toContain('Keep split shipments separate from retries.');
   });
 
+  it('Pre-freeze #1: CallbacksView clears prefilled duplicate Adapt note from shareable rationale, blocks duplicate approval when unchecked, and supports both private and opt-in sharing', async () => {
+    const privateNote = 'INTERNAL-TEAM-ONLY-8842: keep split refunds on separate invoices.';
+    const pairId = '01PAIR_DUP_GUARD0000000001';
+    const dupInbox = structuredClone(inbox);
+    const cb0 = dupInbox.callbacks[0]!;
+    cb0.response = 'adapt';
+    cb0.responseText = privateNote;
+    cb0.sharedBackAt = null;
+    cb0.contrastPair = {
+      id: pairId,
+      recipientId: cb0.recipientId!,
+      callbackId: cb0.id,
+      examples: [
+        {
+          label: 'Editable template — Bad case to block (edit before approving)',
+          sequence: ['X', 'X'],
+          expected: ['X'],
+        },
+        {
+          label: 'Editable template — Valid exception to keep (edit before approving)',
+          sequence: ['X', 'Y'],
+          expected: ['X', 'Y'],
+        },
+      ],
+      // Simulates a legacy proposed draft whose rationale duplicated the private Adapt note
+      rationaleShared: privateNote,
+      receiverEvidence: [],
+      status: 'proposed',
+      targetIssueId: '10101',
+      receiverApprovedBy: null,
+      sourceAcceptedBy: null,
+      isTemplate: true,
+      createdAt: '2026-12-16T00:00:00.000Z',
+      updatedAt: '2026-12-16T00:00:00.000Z',
+    };
+
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === 'getCallbackInbox') return dupInbox;
+      if (name === 'approveContrastPair') {
+        return { pairId, status: 'receiver_approved', sharedAdaptNote: false };
+      }
+      return [];
+    });
+
+    await mount(<CallbacksView projectId="CCREF" />);
+
+    const rationaleInput = tree.root.findByProps({ id: `cp-rationale-${pairId}` });
+    // Legacy duplicate default is cleared on open; Approve button disabled until reviewer writes a shareable rationale
+    expect((rationaleInput.props as Record<string, unknown>)['value']).toBe('');
+    expect(findButton('Approve de-identified pair')?.props.disabled).toBe(true);
+
+    // Pasting the private Adapt note while "Also share our Adapt summary note" is unchecked stays blocked with an alert
+    await act(async () => {
+      rationaleInput.props.onChange({ target: { value: privateNote } });
+    });
+    expect(findButton('Approve de-identified pair')?.props.disabled).toBe(true);
+    expect(text(tree.root)).toContain(
+      'matches your private Adapt note while note sharing is unchecked',
+    );
+
+    // Entering a separate de-identified rationale enables approval with shareAdaptNote: false
+    await act(async () => {
+      rationaleInput.props.onChange({
+        target: { value: 'Block repeated token X while permitting distinct X and Y.' },
+      });
+    });
+    expect(findButton('Approve de-identified pair')?.props.disabled).toBe(false);
+    await click('Approve de-identified pair');
+    expect(bridge.invoke).toHaveBeenCalledWith(
+      'approveContrastPair',
+      expect.objectContaining({
+        pairId,
+        rationaleShared: 'Block repeated token X while permitting distinct X and Y.',
+        shareAdaptNote: false,
+      }),
+    );
+
+    // Opting into sharing the Adapt summary note explicitly previews it and sends shareAdaptNote: true
+    const shareCheckbox = tree.root
+      .findAllByType('input')
+      .find((el) => (el.props as Record<string, unknown>)['type'] === 'checkbox')!;
+    await act(async () => {
+      shareCheckbox.props.onChange({ target: { checked: true } });
+    });
+    expect(text(tree.root)).toContain('Included Adapt summary note:');
+    await click('Approve de-identified pair');
+    expect(bridge.invoke).toHaveBeenCalledWith(
+      'approveContrastPair',
+      expect.objectContaining({
+        pairId,
+        rationaleShared: 'Block repeated token X while permitting distinct X and Y.',
+        shareAdaptNote: true,
+      }),
+    );
+  });
+
   it('P1.4 & P1.7: distinguishes empty window with Check last 180 days, supports Check project setup focus jump, and allows explicit Skip prediction in Blind mode', async () => {
     const emptyWindowMap: MapModel = {
       ...map,
@@ -1601,5 +1697,74 @@ describe('P0 & P1 UI/UX regression checks', () => {
     expect(invText).not.toContain('A + A');
     expect(invText).not.toContain('4 of 4 passed');
     expect(findButton('Create repair issue')).toBeDefined();
+
+    // Pre-freeze #2 UI: Compare runs shows N of N passed ONLY with complete all-pass evidence,
+    // never for STOPPED, skipped-only, or success-flag-plus-total without confirmed pass count
+    const skippedAndStoppedInv: ProtectionLossInvestigation = {
+      ...invLoss,
+      revisions: [
+        {
+          ...invLoss.revisions[0]!,
+          id: 'rev-stopped',
+          commitSha: 's111111',
+          normalBuildPassed: null,
+          ordinaryBuildState: 'STOPPED',
+          ordinaryTotalCases: 1,
+          ordinaryPassedCases: 1,
+          ordinarySkippedCases: 0,
+          challengeResult: 'pass',
+        },
+        {
+          ...invLoss.revisions[1]!,
+          id: 'rev-skipped',
+          commitSha: 's222222',
+          normalBuildPassed: true,
+          ordinaryBuildState: 'SUCCESSFUL',
+          ordinaryTotalCases: 1,
+          ordinaryPassedCases: 0,
+          ordinarySkippedCases: 1,
+          challengeResult: 'miss',
+        },
+      ],
+    };
+    await mount(<ProtectionLossInvestigationView hole={invHole} investigation={skippedAndStoppedInv} />);
+    const ssText = text(tree.root);
+    expect(ssText).toContain('Stopped');
+    expect(ssText).toContain('Pipeline succeeded (1 skipped, 0 confirmed passes)');
+    expect(ssText).not.toContain('1 of 1 passed');
+
+    // Success flag + totalCases WITHOUT ordinaryPassedCases must NOT claim "1 of 1 passed"
+    const flagOnlyInv: ProtectionLossInvestigation = {
+      ...invLoss,
+      revisions: [
+        {
+          ...invLoss.revisions[0]!,
+          id: 'rev-flag-only',
+          commitSha: 'f111111',
+          normalBuildPassed: true,
+          ordinaryBuildState: 'SUCCESSFUL',
+          ordinaryTotalCases: 1,
+          ordinaryPassedCases: null,
+          ordinarySkippedCases: null,
+          challengeResult: 'pass',
+        },
+        {
+          ...invLoss.revisions[1]!,
+          id: 'rev-verified-1of1',
+          commitSha: 'f222222',
+          normalBuildPassed: true,
+          ordinaryBuildState: 'SUCCESSFUL',
+          ordinaryTotalCases: 1,
+          ordinaryPassedCases: 1,
+          ordinarySkippedCases: 0,
+          challengeResult: 'miss',
+        },
+      ],
+    };
+    await mount(<ProtectionLossInvestigationView hole={invHole} investigation={flagOnlyInv} />);
+    const flagText = text(tree.root);
+    expect(flagText).toContain('Pipeline succeeded');
+    expect(flagText).toContain('1 of 1 passed');
+    expect(flagText).not.toContain('Both builds passed all 1 tests');
   });
 });

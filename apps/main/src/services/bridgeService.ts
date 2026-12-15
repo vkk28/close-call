@@ -288,7 +288,7 @@ export function createBridgeService(deps: BridgeServiceDeps) {
             ],
           );
         }
-        if (!p.prId && (p.state === 'SUCCESSFUL' || p.state === 'FAILED')) {
+        if (!p.prId && (p.state === 'SUCCESSFUL' || p.state === 'FAILED' || p.state === 'STOPPED')) {
           const pipeKey = p.pipelineUuid?.trim() || '';
           const srcRef = pipeKey
             ? `bitbucket:build-status:${p.repo}:${p.commit}:${pipeKey}`
@@ -311,6 +311,8 @@ export function createBridgeService(deps: BridgeServiceDeps) {
                 commit: p.commit,
                 pipelineUuid: pipeKey || null,
                 state: p.state,
+                isConfiguredMainBranch: p.isConfiguredMainBranch ?? null,
+                isReplayPipeline: p.isReplayPipeline ?? null,
               }),
               now,
             ],
@@ -455,70 +457,125 @@ export function createBridgeService(deps: BridgeServiceDeps) {
           ],
         );
 
-        // Compute explicit ordinary-build status strictly from verified pipeline status or complete
-        // test data. A partial watched-only report with zero watched failures leaves ordinaryBuildPassed null.
-        const anyCaseFailed = p.cases.some((c) => c.status === 'failed' || c.status === 'error');
+        // Compute explicit ordinary-build status strictly from verified non-replay pipeline state
+        // and complete test counts. Prevent STOPPED pipelines from falling through to passed, and
+        // count skipped cases separately so a skipped test is never presented as a confirmed pass.
+        const reportedFailedCount = p.cases.filter(
+          (c) => c.status === 'failed' || c.status === 'error',
+        ).length;
+        const reportedSkippedCount = p.cases.filter((c) => c.status === 'skipped').length;
+        const reportedPassedCount = p.cases.filter((c) => c.status === 'passed').length;
+        const anyCaseFailed = reportedFailedCount > 0;
         const hasUnwatchedFailure = (p.unwatchedFailureCount ?? 0) > 0;
         const isCompleteReport = p.totalCases > 0 && p.cases.length === p.totalCases;
-        let ordinaryBuildPassed: boolean | null = null;
-        if (
-          anyCaseFailed ||
-          hasUnwatchedFailure ||
-          p.buildState === 'FAILED' ||
-          p.ordinaryBuildPassed === false
-        ) {
-          ordinaryBuildPassed = false;
-        } else if (p.buildState === 'SUCCESSFUL' || p.ordinaryBuildPassed === true) {
-          ordinaryBuildPassed = true;
-        } else {
-          // Reuse an explicit non-replay signal.build_status bound to the exact (repo, commit, pipelineUuid) if present.
-          const isReplayPipe = await db.queryOne<{ id: string }>(
+
+        const skippedCases =
+          typeof p.skippedCases === 'number'
+            ? Math.max(p.skippedCases, reportedSkippedCount)
+            : isCompleteReport
+              ? reportedSkippedCount
+              : reportedSkippedCount > 0
+                ? reportedSkippedCount
+                : null;
+        const passedCases =
+          typeof p.passedCases === 'number'
+            ? p.passedCases
+            : isCompleteReport
+              ? reportedPassedCount
+              : null;
+
+        const isReplayPipe = Boolean(
+          await db.queryOne<{ id: string }>(
             'SELECT id FROM replays WHERE repo_ref = ? AND pipeline_uuid = ? LIMIT 1',
             [p.repo, p.pipelineUuid],
+          ),
+        );
+        const isConfiguredMainBranch =
+          typeof p.isConfiguredMainBranch === 'boolean'
+            ? p.isConfiguredMainBranch
+            : p.branch === 'main' || p.branch === 'master';
+
+        let matchingSigState: 'SUCCESSFUL' | 'FAILED' | 'STOPPED' | null = null;
+        if (!isReplayPipe) {
+          const matchingBuildSig = await db.queryOne<{ details: unknown }>(
+            `SELECT details FROM signals
+             WHERE kind = 'build_status' AND product = 'bitbucket' AND source_ref = ?
+             ORDER BY occurred_at DESC, id DESC LIMIT 1`,
+            [`bitbucket:build-status:${p.repo}:${p.commit}:${p.pipelineUuid}`.slice(0, 255)],
           );
-          if (!isReplayPipe) {
-            const matchingBuildSig = await db.queryOne<{ details: unknown }>(
-              `SELECT details FROM signals
-               WHERE kind = 'build_status' AND product = 'bitbucket' AND source_ref = ?
-               ORDER BY occurred_at DESC, id DESC LIMIT 1`,
-              [`bitbucket:build-status:${p.repo}:${p.commit}:${p.pipelineUuid}`.slice(0, 255)],
-            );
-            const sigDetails = parseJsonCol<{ state?: string }>(matchingBuildSig?.details, {});
-            if (sigDetails.state === 'FAILED') {
-              ordinaryBuildPassed = false;
-            } else if (sigDetails.state === 'SUCCESSFUL') {
-              ordinaryBuildPassed = true;
-            }
-          }
-          if (ordinaryBuildPassed === null && isCompleteReport) {
-            ordinaryBuildPassed = true;
+          const sigDetails = parseJsonCol<{
+            state?: string;
+            branch?: string;
+            isReplayPipeline?: boolean | null;
+          }>(matchingBuildSig?.details, {});
+          if (
+            sigDetails.isReplayPipeline !== true &&
+            (!sigDetails.branch || sigDetails.branch === p.branch) &&
+            (sigDetails.state === 'SUCCESSFUL' ||
+              sigDetails.state === 'FAILED' ||
+              sigDetails.state === 'STOPPED')
+          ) {
+            matchingSigState = sigDetails.state;
           }
         }
 
-        await db.execute(
-          `INSERT IGNORE INTO signals
-           (id, close_call_id, kind, product, source_ref, content_hash, actor_account_id, occurred_at, details, created_at)
-           VALUES (?, NULL, 'ordinary_build', 'bitbucket', ?, ?, NULL, ?, ?, ?)`,
-          [
-            ulid(),
-            `bitbucket:ordinary-build:${p.repo}:${p.commit}:${p.pipelineUuid}`.slice(0, 255),
-            crypto
-              .createHash('sha256')
-              .update(`${p.repo}:${p.commit}:${p.pipelineUuid}:${String(ordinaryBuildPassed)}`)
-              .digest('hex'),
-            now,
-            JSON.stringify({
-              repo: p.repo,
-              branch: p.branch,
-              commit: p.commit,
-              pipelineUuid: p.pipelineUuid,
-              ordinaryBuildPassed,
-              totalCases: p.totalCases,
-              completeReport: isCompleteReport,
-            }),
-            now,
-          ],
-        );
+        const resolvedBuildState: 'SUCCESSFUL' | 'FAILED' | 'STOPPED' | null =
+          p.buildState ?? matchingSigState ?? null;
+
+        let ordinaryBuildPassed: boolean | null = null;
+        if (resolvedBuildState === 'STOPPED') {
+          // Stopped/cancelled pipelines never fall through to passed even if one case passed.
+          ordinaryBuildPassed = null;
+        } else if (
+          anyCaseFailed ||
+          hasUnwatchedFailure ||
+          resolvedBuildState === 'FAILED' ||
+          p.ordinaryBuildPassed === false
+        ) {
+          ordinaryBuildPassed = false;
+        } else if (resolvedBuildState === 'SUCCESSFUL' || p.ordinaryBuildPassed === true) {
+          ordinaryBuildPassed = true;
+        } else if (
+          isCompleteReport &&
+          passedCases !== null &&
+          passedCases === p.totalCases &&
+          (skippedCases ?? 0) === 0
+        ) {
+          ordinaryBuildPassed = true;
+        }
+
+        if (!isReplayPipe && isConfiguredMainBranch) {
+          await db.execute(
+            `INSERT IGNORE INTO signals
+             (id, close_call_id, kind, product, source_ref, content_hash, actor_account_id, occurred_at, details, created_at)
+             VALUES (?, NULL, 'ordinary_build', 'bitbucket', ?, ?, NULL, ?, ?, ?)`,
+            [
+              ulid(),
+              `bitbucket:ordinary-build:${p.repo}:${p.commit}:${p.pipelineUuid}`.slice(0, 255),
+              crypto
+                .createHash('sha256')
+                .update(
+                  `${p.repo}:${p.branch}:${p.commit}:${p.pipelineUuid}:${String(resolvedBuildState)}:${String(ordinaryBuildPassed)}:${String(passedCases)}:${String(skippedCases)}`,
+                )
+                .digest('hex'),
+              now,
+              JSON.stringify({
+                repo: p.repo,
+                branch: p.branch,
+                commit: p.commit,
+                pipelineUuid: p.pipelineUuid,
+                isConfiguredMainBranch: true,
+                buildState: resolvedBuildState,
+                ordinaryBuildPassed,
+                totalCases: p.totalCases,
+                passedCases,
+                skippedCases,
+                completeReport: isCompleteReport,
+              }),
+              now,
+            ],
+          );
+        }
 
         const checkedAtIso = new Date().toISOString();
         const updates: Array<{ safeguardId: string; status: string }> = [];

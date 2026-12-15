@@ -57,12 +57,70 @@ function supportsShipmentLedger(hole: HoleDetail): boolean {
   return /\$60|\$30/i.test(combined) && /\bshipment\b/i.test(combined);
 }
 
-export function formatOrdinaryBuild(normalBuildPassed: boolean | null): {
+function hasCompleteAllPassOrdinaryBuild(rev: RevisionReplayPoint | null): boolean {
+  if (!rev) return false;
+  if (rev.ordinaryBuildState === 'STOPPED' || rev.normalBuildPassed !== true) return false;
+  return (
+    typeof rev.ordinaryTotalCases === 'number' &&
+    rev.ordinaryTotalCases > 0 &&
+    typeof rev.ordinaryPassedCases === 'number' &&
+    rev.ordinaryPassedCases === rev.ordinaryTotalCases &&
+    (rev.ordinarySkippedCases ?? 0) === 0
+  );
+}
+
+export function formatOrdinaryBuild(
+  normalBuildPassed: boolean | null,
+  details?: Pick<
+    RevisionReplayPoint,
+    'ordinaryBuildState' | 'ordinaryTotalCases' | 'ordinaryPassedCases' | 'ordinarySkippedCases'
+  >,
+): {
   label: string;
   tone: string;
 } {
-  if (normalBuildPassed === true) return { label: 'Passed', tone: 'cc-lozenge cc-lozenge-success' };
-  if (normalBuildPassed === false) return { label: 'Failed', tone: 'cc-lozenge cc-lozenge-danger' };
+  if (details?.ordinaryBuildState === 'STOPPED') {
+    return { label: 'Stopped', tone: 'cc-lozenge cc-lozenge-warning' };
+  }
+  if (normalBuildPassed === false) {
+    return { label: 'Failed', tone: 'cc-lozenge cc-lozenge-danger' };
+  }
+  if (normalBuildPassed === true) {
+    const total = details?.ordinaryTotalCases ?? null;
+    const passed = details?.ordinaryPassedCases ?? null;
+    const skipped = details?.ordinarySkippedCases ?? null;
+    if (
+      typeof total === 'number' &&
+      total > 0 &&
+      typeof passed === 'number' &&
+      passed === total &&
+      (skipped ?? 0) === 0
+    ) {
+      return { label: `${total} of ${total} passed`, tone: 'cc-lozenge cc-lozenge-success' };
+    }
+    if (typeof skipped === 'number' && skipped > 0) {
+      if (typeof passed === 'number') {
+        return {
+          label:
+            passed === 0
+              ? `Pipeline succeeded (${skipped} skipped, 0 confirmed passes)`
+              : `Pipeline succeeded (${passed} passed, ${skipped} skipped)`,
+          tone: 'cc-lozenge cc-lozenge-warning',
+        };
+      }
+      return {
+        label: `Pipeline succeeded (${skipped} skipped)`,
+        tone: 'cc-lozenge cc-lozenge-warning',
+      };
+    }
+    if (typeof passed === 'number' && typeof total === 'number' && total > 0 && passed < total) {
+      return {
+        label: `Pipeline succeeded (${passed} of ${total} confirmed passes)`,
+        tone: 'cc-lozenge cc-lozenge-warning',
+      };
+    }
+    return { label: 'Pipeline succeeded', tone: 'cc-lozenge cc-lozenge-success' };
+  }
   return { label: 'Ordinary build unknown', tone: 'cc-lozenge' };
 }
 
@@ -440,7 +498,8 @@ export function ProtectionLossInvestigationView({
       ? 'Protection lost · A duplicate charge passed the tests'
       : 'Protection lost · The defect slipped past passing tests';
     if (
-      bothNormalBuildsPassed &&
+      hasCompleteAllPassOrdinaryBuild(earlierBuild) &&
+      hasCompleteAllPassOrdinaryBuild(selectedBuild) &&
       earlierOrdinaryCount &&
       selectedOrdinaryCount &&
       earlierOrdinaryCount === selectedOrdinaryCount
@@ -450,8 +509,10 @@ export function ProtectionLossInvestigationView({
         : `Both builds passed all ${selectedOrdinaryCount} tests. The newer assertion no longer caught the original defect.`;
     } else if (bothNormalBuildsPassed) {
       decisionLead = shipmentLedgerSupported
-        ? 'Both ordinary builds passed. The newer check only compared the total.'
-        : 'Both ordinary builds passed. The newer assertion no longer caught the original defect.';
+        ? 'Both ordinary builds succeeded. The newer check only compared the total.'
+        : 'Both ordinary builds succeeded. The newer assertion no longer caught the original defect.';
+    } else if (selectedBuild?.ordinaryBuildState === 'STOPPED') {
+      decisionLead = `All ${selectedCount} expected tests ran during replay, yet the original defect slipped through. The ordinary build was stopped for this commit.`;
     } else if (selectedBuild?.normalBuildPassed === null) {
       decisionLead = `All ${selectedCount} expected tests ran during replay, yet the original defect slipped through. Ordinary build status is unknown for this commit.`;
     } else {
@@ -481,14 +542,7 @@ export function ProtectionLossInvestigationView({
 
   const renderOrdinaryBuildText = (rev: RevisionReplayPoint | null) => {
     if (!rev) return 'No earlier build';
-    if (rev.normalBuildPassed === true) {
-      if (typeof rev.ordinaryTotalCases === 'number' && rev.ordinaryTotalCases > 0) {
-        return `${rev.ordinaryTotalCases} of ${rev.ordinaryTotalCases} passed`;
-      }
-      return 'Passed';
-    }
-    if (rev.normalBuildPassed === false) return 'Failed';
-    return 'Ordinary build unknown';
+    return formatOrdinaryBuild(rev.normalBuildPassed, rev).label;
   };
 
   const renderReplayCatchText = (rev: RevisionReplayPoint | null) => {
@@ -889,7 +943,7 @@ export function ProtectionLossInvestigationView({
                                 : rev.path === 'local'
                                   ? 'Local attested'
                                   : 'Normal build';
-                  const ord = formatOrdinaryBuild(rev.normalBuildPassed);
+                  const ord = formatOrdinaryBuild(rev.normalBuildPassed, rev);
                   const orig = formatOriginalOutcome(rev.originalOutcome);
                   const broad = formatBroadFixOutcome(rev.overcorrectionOutcome, payments);
                   const isSelected = selectedBuild?.id === rev.id;

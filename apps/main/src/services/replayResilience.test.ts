@@ -636,4 +636,213 @@ describe('Package 2 — Signed replay loss, restoration, and delivery resilience
     expect(linked).toEqual({ holeId: '01HOLE_LIVE_01', issueKey: 'PAYLIVE-500', created: false });
     expect(createCalls).toBe(0);
   });
+
+  it('Pre-freeze #2: separates pipeline success from verified all-pass tests across replay status, raw key, feature branch, stopped, skipped, and verified ordinary builds', async () => {
+    const setupStageOneWithoutOrdinaryReport = async (commit: string, replayPipeUuid: string) => {
+      handle?.close();
+      handle = await createTestDb();
+      await seedDedicatedChallenge(handle);
+      const { db } = handle;
+      const bridge = createBridgeService({
+        db,
+        llm: dummyLlm,
+        permissions: perms,
+        productApi: makeProductApi(),
+        secrets: {
+          getSecret: async () => SECRET,
+          setSecret: async () => undefined,
+          getWebTriggerUrl: async () => 'https://example.webtrigger.atlassian.app/cc',
+        },
+      });
+      const post = makeSignedPost(bridge);
+      const evidence = createEvidenceService(db);
+
+      const rel = await post('lookup.relevance', {
+        repo: 'ws/close-call-demo',
+        commit,
+        changedPaths: ['tests/test_operations.py'],
+      });
+      const runId = (rel.body['challengesToReplay'] as Array<{ runId: string }>)[0]!.runId;
+      await post('report.replay_result', {
+        runId,
+        repo: 'ws/close-call-demo',
+        commit,
+        pipelineUuid: replayPipeUuid,
+        steps: [
+          {
+            versionKey: 'original',
+            path: 'normal',
+            patchDidNotApply: false,
+            testsSelected: FOUR_TESTS,
+            failedTests: ['tests.test_operations::test_retry_and_second_shipment_ledger_entries'],
+          },
+          {
+            versionKey: 'overcorrection',
+            path: 'normal',
+            patchDidNotApply: false,
+            testsSelected: FOUR_TESTS,
+            failedTests: ['tests.test_operations::test_retry_and_second_shipment_ledger_entries'],
+          },
+          {
+            versionKey: 'corrected',
+            path: 'normal',
+            patchDidNotApply: false,
+            testsSelected: FOUR_TESTS,
+            failedTests: [],
+          },
+        ],
+      });
+      return { post, evidence };
+    };
+
+    // Case 1 (control): Only a replay status with its resolved UUID -> Unknown
+    {
+      const { post, evidence } = await setupStageOneWithoutOrdinaryReport('c_case_1', '{pipe-replay-c1}');
+      await post('signal.build_status', {
+        repo: 'ws/close-call-demo',
+        branch: 'main',
+        commit: 'c_case_1',
+        state: 'SUCCESSFUL',
+        pipelineUuid: '{pipe-replay-c1}',
+      });
+      const inv = await evidence.investigateProtectionLoss('01HOLE_LIVE_01');
+      const rev = inv?.revisions.find((r) => r.commitSha === 'c_case_1');
+      expect(rev?.normalBuildPassed).toBeNull();
+      expect(rev?.ordinaryBuildState).toBeNull();
+    }
+
+    // Case 2a: Only the raw build key "-12345" before replay identification -> Unknown
+    {
+      const { post, evidence } = await setupStageOneWithoutOrdinaryReport('c_case_2a', '{pipe-replay-c2a}');
+      await post('signal.build_status', {
+        repo: 'ws/close-call-demo',
+        branch: 'main',
+        commit: 'c_case_2a',
+        state: 'SUCCESSFUL',
+        pipelineUuid: '-12345',
+      });
+      const inv = await evidence.investigateProtectionLoss('01HOLE_LIVE_01');
+      const rev = inv?.revisions.find((r) => r.commitSha === 'c_case_2a');
+      expect(rev?.normalBuildPassed).toBeNull();
+      expect(rev?.ordinaryTotalCases).toBeNull();
+    }
+
+    // Case 2b: Successful feature branch on the same commit -> Unknown
+    {
+      const { post, evidence } = await setupStageOneWithoutOrdinaryReport('c_case_2b', '{pipe-replay-c2b}');
+      await post('signal.build_status', {
+        repo: 'ws/close-call-demo',
+        branch: 'feature/experimental-retry',
+        commit: 'c_case_2b',
+        state: 'SUCCESSFUL',
+        pipelineUuid: '{pipe-feature-c2b}',
+        isConfiguredMainBranch: false,
+      });
+      await post('report.test_report', {
+        repo: 'ws/close-call-demo',
+        branch: 'feature/experimental-retry',
+        commit: 'c_case_2b',
+        pipelineUuid: '{pipe-feature-c2b}',
+        totalCases: 1,
+        cases: [
+          {
+            id: 'tests.test_operations::test_retry_and_second_shipment_ledger_entries',
+            status: 'passed',
+          },
+        ],
+        passedCases: 1,
+        skippedCases: 0,
+        buildState: 'SUCCESSFUL',
+        isConfiguredMainBranch: false,
+      });
+      const inv = await evidence.investigateProtectionLoss('01HOLE_LIVE_01');
+      const rev = inv?.revisions.find((r) => r.commitSha === 'c_case_2b');
+      expect(rev?.normalBuildPassed).toBeNull();
+      expect(rev?.ordinaryBuildState).toBeNull();
+    }
+
+    // Case 3: Stopped pipeline with one passing case -> Stopped (normalBuildPassed null, NEVER 1 of 1 passed)
+    {
+      const { post, evidence } = await setupStageOneWithoutOrdinaryReport('c_case_3', '{pipe-replay-c3}');
+      await post('report.test_report', {
+        repo: 'ws/close-call-demo',
+        branch: 'main',
+        commit: 'c_case_3',
+        pipelineUuid: '{pipe-stopped-c3}',
+        totalCases: 1,
+        cases: [
+          {
+            id: 'tests.test_operations::test_retry_and_second_shipment_ledger_entries',
+            status: 'passed',
+          },
+        ],
+        passedCases: 1,
+        skippedCases: 0,
+        buildState: 'STOPPED',
+        isConfiguredMainBranch: true,
+      });
+      const inv = await evidence.investigateProtectionLoss('01HOLE_LIVE_01');
+      const rev = inv?.revisions.find((r) => r.commitSha === 'c_case_3');
+      expect(rev?.normalBuildPassed).toBeNull();
+      expect(rev?.ordinaryBuildState).toBe('STOPPED');
+    }
+
+    // Case 4: Successful pipeline with its only test skipped -> succeeded, 1 skipped, 0 confirmed passes
+    {
+      const { post, evidence } = await setupStageOneWithoutOrdinaryReport('c_case_4', '{pipe-replay-c4}');
+      await post('report.test_report', {
+        repo: 'ws/close-call-demo',
+        branch: 'main',
+        commit: 'c_case_4',
+        pipelineUuid: '{pipe-skipped-c4}',
+        totalCases: 1,
+        cases: [
+          {
+            id: 'tests.test_operations::test_retry_and_second_shipment_ledger_entries',
+            status: 'skipped',
+          },
+        ],
+        passedCases: 0,
+        skippedCases: 1,
+        buildState: 'SUCCESSFUL',
+        isConfiguredMainBranch: true,
+      });
+      const inv = await evidence.investigateProtectionLoss('01HOLE_LIVE_01');
+      const rev = inv?.revisions.find((r) => r.commitSha === 'c_case_4');
+      expect(rev?.normalBuildPassed).toBe(true);
+      expect(rev?.ordinaryBuildState).toBe('SUCCESSFUL');
+      expect(rev?.ordinaryTotalCases).toBe(1);
+      expect(rev?.ordinaryPassedCases).toBe(0);
+      expect(rev?.ordinarySkippedCases).toBe(1);
+    }
+
+    // Case 5 (control): Verified ordinary build with one passing test -> complete all-pass evidence (1 of 1 passed)
+    {
+      const { post, evidence } = await setupStageOneWithoutOrdinaryReport('c_case_5', '{pipe-replay-c5}');
+      await post('report.test_report', {
+        repo: 'ws/close-call-demo',
+        branch: 'main',
+        commit: 'c_case_5',
+        pipelineUuid: '{pipe-ok-c5}',
+        totalCases: 1,
+        cases: [
+          {
+            id: 'tests.test_operations::test_retry_and_second_shipment_ledger_entries',
+            status: 'passed',
+          },
+        ],
+        passedCases: 1,
+        skippedCases: 0,
+        buildState: 'SUCCESSFUL',
+        isConfiguredMainBranch: true,
+      });
+      const inv = await evidence.investigateProtectionLoss('01HOLE_LIVE_01');
+      const rev = inv?.revisions.find((r) => r.commitSha === 'c_case_5');
+      expect(rev?.normalBuildPassed).toBe(true);
+      expect(rev?.ordinaryBuildState).toBe('SUCCESSFUL');
+      expect(rev?.ordinaryTotalCases).toBe(1);
+      expect(rev?.ordinaryPassedCases).toBe(1);
+      expect(rev?.ordinarySkippedCases).toBe(0);
+    }
+  });
 });

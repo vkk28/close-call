@@ -1267,6 +1267,10 @@ export function createCallbackService(deps: CallbackServiceDeps) {
     input: RespondToCallbackInput,
   ): Promise<{ recipientId: string; response: string; sharedBackAt: string | null }> {
     requireShareable(input.responseText);
+    // Adapt responses always save privately first; sharing the Adapt note happens only on
+    // explicit contrast-pair approval (shareAdaptNote: true), even for older callers that omit
+    // shareBack and inherit the schema default.
+    const effectiveShareBack = input.response === 'adapt' ? false : input.shareBack;
     const now = nowUtcSql();
     await db.execute(
       `UPDATE callback_recipients
@@ -1276,7 +1280,7 @@ export function createCallbackService(deps: CallbackServiceDeps) {
         input.response,
         input.responseText.slice(0, 1000),
         actorAccountId,
-        input.shareBack ? now : null,
+        effectiveShareBack ? now : null,
         input.recipientId,
       ],
     );
@@ -1285,12 +1289,12 @@ export function createCallbackService(deps: CallbackServiceDeps) {
       action: `callback.respond_${input.response}`,
       entity: 'callback_recipient',
       entityId: input.recipientId,
-      details: { shareBack: input.shareBack },
+      details: { shareBack: effectiveShareBack },
     });
     return {
       recipientId: input.recipientId,
       response: input.response,
-      sharedBackAt: input.shareBack ? toIsoUtc(now) : null,
+      sharedBackAt: effectiveShareBack ? toIsoUtc(now) : null,
     };
   }
 
@@ -1376,14 +1380,11 @@ export function createCallbackService(deps: CallbackServiceDeps) {
     });
 
     const tokenRe = /^(?:[A-Z]|(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)$/;
-    const safeReviewedNote =
-      rec.response_text && rec.response_text.trim().length > 0 && safeForSharing(rec.response_text)
-        ? rec.response_text.trim().slice(0, 1000)
-        : null;
 
     // Never silently substitute a hardcoded Payments pair for an unrelated policy when generation
-    // is disabled or unavailable. Provide a clearly labeled editable template built from the
-    // reviewed exception so the reviewer customizes examples explicitly before approving.
+    // is disabled or unavailable, and never pre-copy the team's private Adapt note into the
+    // public rationale field. Start rationaleShared empty so the reviewer explicitly writes a
+    // shareable explanation while keeping the original Adapt note private unless opted in.
     let examples: ContrastPair['examples'] = [
       {
         label: 'Editable template — Bad case to block (edit before approving)',
@@ -1396,9 +1397,7 @@ export function createCallbackService(deps: CallbackServiceDeps) {
         expected: ['X', 'Y'],
       },
     ];
-    let rationaleShared =
-      safeReviewedNote ??
-      'Editable template: explain which failure to block and which valid exception your team must preserve before sharing.';
+    const rationaleShared: string | null = null;
     let isTemplate = true;
 
     if (llmRes.ok) {
@@ -1417,11 +1416,6 @@ export function createCallbackService(deps: CallbackServiceDeps) {
           sequence: ex.sequence,
           expected: ex.expected,
         }));
-        rationaleShared =
-          safeReviewedNote ??
-          (safeForSharing(llmRes.data.rationaleShared)
-            ? llmRes.data.rationaleShared.trim().slice(0, 1000)
-            : 'The two cases differ in one operation and must produce different effects.');
         isTemplate = false;
       }
     }
@@ -1474,7 +1468,11 @@ export function createCallbackService(deps: CallbackServiceDeps) {
       shareAdaptNote?: boolean;
     },
   ): Promise<{ pairId: string; status: 'receiver_approved'; sharedAdaptNote: boolean }> {
-    requireShareable(params.rationaleShared);
+    const trimmedRationale = params.rationaleShared.trim();
+    if (!trimmedRationale) {
+      throw new Error('Write a de-identified shareable rationale before approving.');
+    }
+    requireShareable(trimmedRationale);
     const tokenRe = /^(?:[A-Z]|(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)$/;
     if (params.examples) {
       if (params.examples.length !== 2) {
@@ -1496,7 +1494,7 @@ export function createCallbackService(deps: CallbackServiceDeps) {
         ],
         sharedAttributes: {},
         varyingAttribute: 'operation',
-        rationaleShared: params.rationaleShared,
+        rationaleShared: trimmedRationale,
       });
       if (!checkValid.valid) {
         throw new Error(checkValid.reason ?? 'Invalid contrast pair examples.');
@@ -1511,6 +1509,22 @@ export function createCallbackService(deps: CallbackServiceDeps) {
       throw new Error('Only a proposed pair can be approved.');
     }
 
+    const rec = await db.queryOne<{ response: string | null; response_text: string | null }>(
+      'SELECT response, response_text FROM callback_recipients WHERE id = ?',
+      [pairRow.recipient_id],
+    );
+    const normalizeText = (value: string) => value.trim().replace(/\s+/g, ' ');
+    if (
+      !params.shareAdaptNote &&
+      rec?.response === 'adapt' &&
+      rec.response_text &&
+      normalizeText(trimmedRationale) === normalizeText(rec.response_text)
+    ) {
+      throw new Error(
+        'Shareable rationale matches your private Adapt note while note sharing is unchecked. Write a separate de-identified rationale or enable "Also share our Adapt summary note".',
+      );
+    }
+
     const now = nowUtcSql();
     const result = params.examples
       ? await db.execute(
@@ -1519,7 +1533,7 @@ export function createCallbackService(deps: CallbackServiceDeps) {
            WHERE id = ? AND status = 'proposed'`,
           [
             JSON.stringify(params.examples),
-            params.rationaleShared.slice(0, 1000),
+            trimmedRationale.slice(0, 1000),
             actorAccountId,
             now,
             params.pairId,
@@ -1529,16 +1543,12 @@ export function createCallbackService(deps: CallbackServiceDeps) {
           `UPDATE contrast_pairs
            SET status = 'receiver_approved', rationale_shared = ?, receiver_approved_by = ?, updated_at = ?
            WHERE id = ? AND status = 'proposed'`,
-          [params.rationaleShared.slice(0, 1000), actorAccountId, now, params.pairId],
+          [trimmedRationale.slice(0, 1000), actorAccountId, now, params.pairId],
         );
     if (!result.affectedRows) throw new Error('Only a proposed pair can be approved.');
 
     let sharedAdaptNote = false;
     if (params.shareAdaptNote) {
-      const rec = await db.queryOne<{ response: string | null; response_text: string | null }>(
-        'SELECT response, response_text FROM callback_recipients WHERE id = ?',
-        [pairRow.recipient_id],
-      );
       if (rec?.response === 'adapt' && rec.response_text && safeForSharing(rec.response_text)) {
         const shareRes = await db.execute(
           `UPDATE callback_recipients
