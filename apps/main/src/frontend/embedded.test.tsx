@@ -55,6 +55,15 @@ const render = async (element: React.ReactElement) => {
   });
 };
 const content = () => JSON.stringify(tree.toJSON());
+const visibleText = (node: unknown = tree.toJSON()): string => {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(visibleText).join('');
+  if (node && typeof node === 'object') {
+    const rec = node as { props?: { title?: string }; children?: unknown };
+    return (rec.props?.title ? `${rec.props.title} ` : '') + visibleText(rec.children);
+  }
+  return '';
+};
 beforeEach(() => {
   forge.context.mockReset().mockReturnValue({ extension: {} });
   forge.config.mockReset();
@@ -192,5 +201,120 @@ describe('Embedded Close Call surfaces', () => {
     });
     expect(content()).toContain('pending for you');
     expect(content()).toContain('Demo data');
+  });
+
+  it('Item 10: shows Showing 3 of 7 losses before totals on gadget and macro, marks Patched historical, and paginates populated byline', async () => {
+    const threeAlerts = [1, 2, 3].map((n) => ({
+      safeguardId: `sg-${n}`,
+      holeId: `hl-${n}`,
+      headline: `Lost safeguard #${n}`,
+      reason: `Tests stopped catching bug #${n}`,
+      areaName: 'payment-client',
+      faultVectorName: 'Retry',
+      lastCheckedAt: '2026-12-10T00:00:00Z',
+      isDemo: false,
+    }));
+    const sevenLostSummary = {
+      projectId: 'BILL',
+      windowDays: 90,
+      recordedCloseCalls: 14,
+      escapes: 1,
+      openHoles: 4,
+      protectionLostCount: 7,
+      protectionLostAlerts: threeAlerts,
+      notEnoughData: false,
+      hasDemoData: false,
+    };
+
+    // 1. Dashboard gadget: Showing 3 of 7 & next step appear before totals
+    forge.context.mockReturnValue({ extension: { gadgetConfiguration: { projectId: 'BILL' } } });
+    forge.invoke.mockResolvedValueOnce(sevenLostSummary);
+    await render(<DashboardGadgetApp />);
+    const gadgetText = visibleText();
+    expect(gadgetText).toContain('Showing 3 of 7 safeguards with protection lost.');
+    expect(gadgetText).toContain('7 protection lost');
+    expect(gadgetText).toContain('Project (BILL) → Close Call → Compare runs');
+    expect(gadgetText.indexOf('Showing 3 of 7')).toBeLessThan(
+      gadgetText.indexOf('14 recorded close calls'),
+    );
+
+    // 2. Confluence macro: includes lost count, Showing 3 of 7, and historical Patched in checklist
+    forge.config.mockReturnValue({ projectId: 'BILL', mode: 'map_summary' });
+    forge.invoke
+      .mockResolvedValueOnce({ summary: sevenLostSummary, checklistItems: [] })
+      .mockResolvedValueOnce({
+        summary: null,
+        checklistItems: [
+          {
+            holeId: 'HL1',
+            text: 'Check split shipment retries',
+            faultVectorName: 'Retry',
+            patchedAt: '2026-12-01T00:00:00Z',
+            observedAt: null,
+            isDemo: false,
+          },
+        ],
+      });
+    await render(<ConfluenceMacroApp />);
+    expect(visibleText()).toContain('7 protection lost');
+    expect(visibleText()).toContain('Showing 3 of 7 safeguards with protection lost.');
+    await act(async () => tree.root.findAllByType('Button')[1]!.props.onClick());
+    expect(visibleText()).toContain('Patched (historical · 2026-12-01)');
+
+    // 3. Confluence byline: empty explains linking; populated shows newest 3 + Show more + separate restricted count
+    forge.context.mockReturnValue({ extension: { content: { id: '200' } } });
+    forge.invoke.mockResolvedValueOnce({ pageId: '200', closeCalls: [], restrictedCount: 0 });
+    await render(<ConfluenceBylineApp />);
+    expect(visibleText()).toContain('Records link here when');
+    expect(visibleText()).toContain('Where to look next');
+
+    forge.context.mockReturnValue({ extension: { content: { id: '201' } } });
+    forge.invoke.mockResolvedValueOnce({
+      pageId: '201',
+      restrictedCount: 2,
+      closeCalls: Array.from({ length: 5 }, (_, i) => ({
+        id: `01BY_${i}`,
+        consequence: `Linked near miss #${i + 1}`,
+        faultVectorName: 'Retry',
+        saveLayerName: 'Review',
+        occurredAt: `2026-12-${String(10 - i).padStart(2, '0')}T00:00:00Z`,
+        protectionStatus: i === 0 ? 'protection_lost' : 'protected',
+        isDemo: false,
+      })),
+    });
+    await act(async () => tree.update(<ConfluenceBylineApp />));
+    expect(visibleText()).toContain('2 close calls from restricted sources');
+    expect(visibleText()).toContain('Showing 3 of 5 permitted');
+    expect(visibleText()).toContain('Linked near miss #1');
+    expect(visibleText()).not.toContain('Linked near miss #5');
+    expect(visibleText()).toContain('Protection lost');
+    await act(async () => tree.root.findByType('Button').props.onClick());
+    expect(visibleText()).toContain('Linked near miss #5');
+
+    // 4. Issue context glance shows urgent loss + route + remaining risk count
+    forge.context.mockReturnValue({ extension: { project: { key: 'BILL' }, issue: { id: '55' } } });
+    forge.invoke.mockResolvedValueOnce({
+      suggestions: [],
+      closeCalls: [],
+      restrictedCount: 0,
+      advisories: [
+        {
+          areaName: 'payment-client',
+          faultVectorName: 'Retry',
+          protectionLost: true,
+          message: 'Lost safeguard',
+        },
+        {
+          areaName: 'inventory',
+          faultVectorName: 'Stock',
+          protectionLost: false,
+          message: 'Secondary advisory',
+        },
+      ],
+    });
+    await render(<IssueContextGlance />);
+    expect(visibleText()).toContain('Protection lost · payment-client');
+    expect(visibleText()).toContain('+1 other risk in panel');
+    expect(visibleText()).toContain('Project (BILL) → Close Call → Compare runs');
   });
 });

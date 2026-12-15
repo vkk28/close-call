@@ -67,6 +67,16 @@ const render = async (element: React.ReactElement) => {
   });
 };
 const text = () => JSON.stringify(tree.toJSON());
+const renderedText = (node: unknown = tree.toJSON()): string => {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(renderedText).join('');
+  if (node && typeof node === 'object') {
+    const rec = node as { props?: { title?: string; text?: string }; children?: unknown };
+    const head = [rec.props?.title, rec.props?.text].filter(Boolean).join(' ');
+    return (head ? `${head} ` : '') + renderedText(rec.children);
+  }
+  return '';
+};
 const button = (name: string) =>
   tree.root.findAllByType('Button').find((b) => b.props.children === name)!.props;
 const click = async (name: string) => {
@@ -283,5 +293,247 @@ describe('Manual issue panel', () => {
     expect(text()).toContain('Original comments');
     expect(text()).toContain('Source code, diffs, AI prompts');
     expect(text()).toContain('Who introduced a problem is never recorded');
+  });
+
+  it('Item 8: leads with 1 urgent protection loss, groups Other risks (5), caps records at 3 with View all 12, clears confidential external choices, and reports partial failures', async () => {
+    const advisories = [
+      {
+        areaName: 'payment-client',
+        faultVectorName: 'Retry',
+        protectionLost: true,
+        message: 'Duplicate capture test stopped running.',
+        openHoleIds: ['01HOLE_ADV_00000000000001'],
+        openHoleArtifactRefs: [],
+        matchedBy: ['area'],
+      },
+      ...Array.from({ length: 5 }, (_, i) => ({
+        areaName: i < 3 ? 'payment-client' : 'inventory-service',
+        faultVectorName: `Risk ${i + 1}`,
+        protectionLost: false,
+        message: `Advisory detail ${i + 1}`,
+        openHoleIds: [],
+        openHoleArtifactRefs: [],
+        matchedBy: ['area'],
+      })),
+    ];
+    const twelveRecords = Array.from({ length: 12 }, (_, i) => ({
+      id: `01CC_LIST_${String(i).padStart(16, '0')}`,
+      projectId: 'PAY',
+      issueId: '12',
+      areaId: 'billing',
+      areaName: 'Billing',
+      faultVectorId: 'retry',
+      faultVectorKey: 'retry',
+      faultVectorName: 'Retry',
+      consequence: `Recorded consequence #${i + 1}`,
+      impactClass: 'money',
+      saveLayerId: 'human',
+      saveLayerName: 'Review',
+      path: [],
+      status: 'confirmed',
+      origin: 'manual',
+      agentAuthored: false,
+      aiReviewPassed: null,
+      confidence: 1,
+      catcherDisplay: 'one person',
+      catcherHidden: false,
+      confidential: false,
+      occurredAt: `2026-12-${String(12 - i).padStart(2, '0')}T10:00:00Z`,
+      confirmedAt: `2026-12-${String(12 - i).padStart(2, '0')}T10:05:00Z`,
+      protectionStatus: i === 0 ? 'protection_lost' : 'protected',
+      openHoleCount: i === 0 ? 1 : 0,
+      isDemo: false,
+    }));
+    const suggestion = {
+      id: '01SUG_CONF_00000000000001',
+      projectId: 'PAY',
+      issueId: '12',
+      consequence: 'Duplicate refund on retry',
+      impactClass: 'money',
+      areaId: null,
+      areaName: null,
+      areaAlternatives: [],
+      areaReason: 'code clues',
+      faultVectorId: 'retry',
+      faultVectorKey: 'retry',
+      caughtByLayerId: 'human',
+      shouldHaveLayerIds: ['tests'],
+      catcherAccountId: 'acc1',
+      catcherDisplay: 'You',
+      origin: 'implicit',
+      confidence: 0.9,
+      rulesOnlyNotice: false,
+      needsCatcherInput: false,
+      visibleOnlyToYou: true,
+      canCreateJiraComponent: true,
+      isDemo: false,
+      occurredAt: '2026-12-12T00:00:00Z',
+    };
+
+    forge.invoke.mockImplementation(async (name: string) => {
+      if (name === 'getIssueCloseCalls') {
+        return {
+          issueId: '12',
+          projectId: 'PAY',
+          suggestions: [suggestion],
+          closeCalls: twelveRecords,
+          advisories,
+          foreshadowing: null,
+          restrictedCount: 0,
+          budgetExhausted: false,
+          notices: [],
+        };
+      }
+      if (name === 'confirmCloseCall') {
+        return {
+          closeCallId: suggestion.id,
+          status: 'confirmed',
+          createdHoleIds: ['01HL_1'],
+          createdArtifactRefs: ['PAY-99'],
+          draftedCallbackId: null,
+          graphFallbackNotice: null,
+          unsentDrafts: ['AI review guardrail draft (awaiting admin review)'],
+          partialFailures: ['Recorded the Tests gap, but creating its Jira work item failed.'],
+        };
+      }
+      return results[name];
+    });
+
+    await render(<IssuePanelApp />);
+    // Urgent loss + collapsed Other risks (5) + 3 of 12 records initially with View all 12
+    expect(renderedText()).toContain('Protection lost in payment-client');
+    expect(renderedText()).toContain('Project (PAY) → Close Call → Compare runs');
+    expect(renderedText()).toContain('Other risks (5)');
+    expect(renderedText()).not.toContain('Advisory detail 1');
+    expect(renderedText()).toContain('Recorded consequence #1');
+    expect(renderedText()).not.toContain('Recorded consequence #12');
+    expect(renderedText()).toContain('View all 12');
+
+    // Expanding Other risks (5) reveals grouped advisories
+    await click('Other risks (5)');
+    expect(text()).toContain('Advisory detail 1');
+    expect(text()).toContain('inventory-service');
+
+    // Expanding View all 12 shows item #12
+    await click('View all 12');
+    expect(text()).toContain('Recorded consequence #12');
+
+    // Choose Create new area, check createJiraComponent, enter proposedFix, then switch to Confidential
+    change('Select', `cc-area-${suggestion.id}`, { value: '__create__' });
+    type(`cc-new-area-${suggestion.id}`, 'refund-worker');
+    change('Checkbox', 'Also create matching Jira component', { target: { checked: true } });
+    type(`cc-fix-${suggestion.id}`, 'Block duplicate capture');
+    change('Checkbox', 'File confidentially (stores no reporter or catcher identity)', {
+      target: { checked: true },
+    });
+
+    // Effects preview reflects confidential isolation; submitting serializes a safe confidential payload
+    expect(text()).toContain('What happens when you confirm');
+    expect(text()).toContain('skips Jira work items');
+    await click('Confirm close call');
+    expect(forge.invoke).toHaveBeenCalledWith(
+      'confirmCloseCall',
+      expect.objectContaining({
+        confidential: true,
+        createJiraComponent: false,
+        proposedFix: null,
+        catcherHidden: false,
+      }),
+    );
+    // Post-save separates saved record, created refs, unsent drafts, and partial failure without encouraging resubmission
+    expect(text()).toContain('PAY-99');
+    expect(text()).toContain('Unsent drafts prepared');
+    expect(text()).toContain('do not resubmit the form');
+  });
+
+  it('Item 9: isolates failed sections in GlobalSettingsApp, preserves dirty settings on refresh, clears Try box on edit, and translates Graph job names', async () => {
+    forge.invoke.mockImplementation(async (name: string) => {
+      if (name === 'getCrossTeamView') throw new Error('aggregate down');
+      if (name === 'getGraphHealth') {
+        return [{ jobKey: 'owning_teams', healthy: false, checkedAt: '2026-12-10T10:00:00Z' }];
+      }
+      if (name === 'getGuardrails') {
+        return [
+          {
+            id: 'g-empty-meta',
+            tag: 'CC-R9',
+            status: 'draft',
+            revision: 1,
+            text: 'Check idempotency key.',
+            textHash: 'h9',
+            isDemo: false,
+            renderedFormats: { agentsMd: 'RAW_AGENT_RULE_BODY' },
+          },
+        ];
+      }
+      if (name === 'getRuleCheck') {
+        return {
+          id: 'rc9',
+          guardrailId: 'g-empty-meta',
+          status: 'done',
+          verdict: 'improved',
+          label: 'Checked',
+          model: '',
+          counts: null,
+        };
+      }
+      if (name === 'previewClassification') {
+        return {
+          candidate: true,
+          stage1Kind: 'thanks',
+          signals: ['good catch'],
+          trivialHint: false,
+          classification: {
+            isCloseCall: true,
+            confidence: 0.9,
+            consequence: 'Duplicate refund',
+            impactClass: 'money',
+            faultVectorKey: 'retry_idempotency',
+            caughtByLayerKey: 'human_review',
+            shouldHaveLayerKeys: ['tests'],
+            catcherHint: 'unknown',
+            reason: 'Matched retry failure keywords.',
+          },
+          rulesOnly: false,
+          wouldSuggest: true,
+          extractedClues: [],
+        };
+      }
+      return results[name];
+    });
+
+    await render(<GlobalSettingsApp />);
+    // Failed cross-team aggregate does NOT blank Settings & bridge
+    expect(text()).toContain('Could not load cross-team aggregate');
+    expect(text()).toContain('Save settings');
+    // Internal Graph job name translated to plain language
+    expect(text()).toContain('Owning teams lookup');
+    expect(text()).not.toContain('owning_teams');
+    // Empty model metadata does NOT render "()" and raw rule text is collapsed by default
+    expect(text()).not.toContain('()');
+    expect(text()).not.toContain('RAW_AGENT_RULE_BODY');
+    await click('Show rendered agent rule');
+    expect(text()).toContain('RAW_AGENT_RULE_BODY');
+
+    // Backfill rejects comma-only input and previews normalized keys
+    type('cc-bf-proj', ' , , ');
+    expect(button('Start backfill').isDisabled).toBe(true);
+    type('cc-bf-proj', ' pay, bill ');
+    expect(renderedText()).toContain('Ready to scan 2 project(s) (PAY, BILL)');
+
+    // Try box previews classification, shows No data saved, and clears stale result on edit
+    await click('Preview classification');
+    expect(text()).toContain('Would suggest a close call');
+    expect(text()).toContain('No data saved');
+    change('TextArea', 'cc-try-input', { target: { value: 'edited text' } });
+    expect(text()).not.toContain('Would suggest a close call');
+
+    // Dirty settings fields are NOT overwritten by a background Refresh status
+    type('cc-cap-small', '777');
+    await click('Refresh status');
+    const capField = tree.root
+      .findAllByType('Textfield')
+      .find((f) => f.props.id === 'cc-cap-small');
+    expect((capField?.props as unknown as { value: string }).value).toBe('777');
   });
 });

@@ -692,105 +692,169 @@ export function createStrategyService(deps: StrategyServiceDeps) {
   // ── #16: Live Integration Readiness Screen ──
 
   async function getReadinessStatus(): Promise<ReadinessResponse> {
-    const [bridgeSecret, bridgeUrl, graphHealth, demoRow, realRow, confRow, settings, usage] =
-      await Promise.all([
-        secrets.getSecret(BRIDGE_SECRET_KVS_KEY).catch(() => undefined),
-        secrets.getWebTriggerUrl('cc-bridge').catch(() => null),
-        graph.getGraphHealth().catch(() => []),
-        db.queryOne<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM close_calls WHERE is_demo = TRUE"),
-        db.queryOne<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM close_calls WHERE is_demo = FALSE"),
-        db.queryOne<{ cnt: number }>(
+    const [
+      bridgeSecret,
+      bridgeUrl,
+      graphHealth,
+      demoRow,
+      realRow,
+      realConfRow,
+      anyConfRow,
+      verifiedReplayRow,
+      testReportRow,
+      settings,
+      usage,
+    ] = await Promise.all([
+      secrets.getSecret(BRIDGE_SECRET_KVS_KEY).catch(() => undefined),
+      secrets.getWebTriggerUrl('cc-bridge').catch(() => null),
+      graph.getGraphHealth().catch(() => []),
+      db.queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM close_calls WHERE is_demo = TRUE'),
+      db.queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM close_calls WHERE is_demo = FALSE'),
+      db
+        .queryOne<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt
+           FROM citation_refs cr
+           WHERE cr.source_ref LIKE 'confluence:%'
+             AND NOT EXISTS (
+               SELECT 1 FROM challenges ch
+               WHERE cr.owner_kind = 'challenge' AND ch.id = cr.owner_id AND ch.is_demo = TRUE
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM signals s
+               JOIN close_calls cc ON cc.id = s.close_call_id
+               WHERE cr.owner_kind = 'signal' AND s.id = cr.owner_id AND cc.is_demo = TRUE
+             )`,
+        )
+        .catch(() => ({ cnt: 0 })),
+      db
+        .queryOne<{ cnt: number }>(
           "SELECT COUNT(*) AS cnt FROM citation_refs WHERE source_ref LIKE 'confluence:%'",
-        ),
-        getScopedSettings(db, 'site'),
-        getTodayLlmUsage(db),
-      ]);
+        )
+        .catch(() => ({ cnt: 0 })),
+      db
+        .queryOne<{ cnt: number }>(
+          "SELECT COUNT(*) AS cnt FROM replays WHERE provenance = 'ci_confirmed' AND result IN ('pass', 'miss') AND finished_at IS NOT NULL",
+        )
+        .catch(() => ({ cnt: 0 })),
+      db
+        .queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM test_report_checks')
+        .catch(() => ({ cnt: 0 })),
+      getScopedSettings(db, 'site'),
+      getTodayLlmUsage(db),
+    ]);
 
     const hasDemoData = Number(demoRow?.cnt ?? 0) > 0;
     const hasRealRecords = Number(realRow?.cnt ?? 0) > 0;
-    const graphAnyHealthy = graphHealth.some((g) => g.healthy);
+    const realConfCount = Number(realConfRow?.cnt ?? 0);
+    const anyConfCount = Number(anyConfRow?.cnt ?? 0);
+    const verifiedReplayCount = Number(verifiedReplayRow?.cnt ?? 0);
+    const testReportCount = Number(testReportRow?.cnt ?? 0);
     const graphAnyUnhealthy = graphHealth.some((g) => !g.healthy);
-    const bitbucketReady = Boolean(bridgeSecret && bridgeUrl);
+    const graphAllHealthy = graphHealth.length > 0 && !graphAnyUnhealthy;
+    const bitbucketConfigured = Boolean(bridgeSecret && bridgeUrl);
+    const bitbucketVerified = bitbucketConfigured && (verifiedReplayCount > 0 || testReportCount > 0);
     const llmAvailable = usage.small.calls < settings.llmDailyCallsSmall;
 
     const capabilities: ReadinessCapability[] = [
       {
         key: 'jira_capture',
         label: 'Jira capture',
-        status: 'ready',
+        status: hasRealRecords ? 'verified' : 'configured',
+        owner: 'Project lead / Jira admin',
         explanation: llmAvailable
-          ? 'Comments, pre-release bugs, and manual reports are active with Stage 1 + Forge LLM screening.'
-          : 'Jira capture is active in rules-only mode (daily small-tier LLM cap reached).',
+          ? hasRealRecords
+            ? 'Verified with non-demo project records. Comments, pre-release bugs, and manual reports run with Stage 1 + Forge LLM screening.'
+            : 'Configured for Jira comments, pre-release bugs, and manual reports (Stage 1 + Forge LLM screening). No non-demo records confirmed yet.'
+          : 'Configured in rules-only mode (daily small-tier LLM cap reached). Manual reporting still works.',
         recoveryAction: llmAvailable
-          ? null
-          : 'Increase daily LLM budget in Settings & Bridge or wait for the daily reset.',
+          ? hasRealRecords
+            ? null
+            : 'Confirm a close call on a work item or run a 90-day backfill.'
+          : 'Increase daily LLM budget in Settings & bridge or wait for the daily reset.',
       },
       {
         key: 'defense_map',
         label: 'Defense Map',
-        status: 'ready',
-        explanation:
-          hasRealRecords || hasDemoData
-            ? 'Defense Map and timeline reconstruction are populated and ready.'
-            : 'Defense Map is ready; confirm a close call or load the sample workspace to populate it.',
-        recoveryAction:
-          hasRealRecords || hasDemoData
-            ? null
-            : 'Load the sample workspace in Settings & Admin or run a 90-day backfill.',
+        status: hasRealRecords ? 'verified' : 'configured',
+        owner: 'Project team',
+        explanation: hasRealRecords
+          ? 'Verified with non-demo project records. Defense Map, effectiveness, and timeline views are populated.'
+          : hasDemoData
+            ? 'Configured and currently populated with labeled demo data only (no non-demo records yet).'
+            : 'Configured and empty. Anyone can explore the built-in read-only example without changing this project.',
+        recoveryAction: hasRealRecords
+          ? null
+          : 'Explore the read-only example from any project page, or confirm a real close call.',
       },
       {
         key: 'sample_challenges',
         label: 'Interactive playground & counterexample search',
         status: 'ready',
+        owner: 'Any Jira viewer',
         explanation:
-          'Payments, Inventory, and Scheduling models work immediately with zero external setup or AI budget.',
+          'Built-in Payments, Inventory, and Scheduling models work immediately offline with zero external setup or AI budget.',
         recoveryAction: null,
       },
       {
         key: 'confluence_evidence',
         label: 'Confluence evidence & decision drift',
-        status: Number(confRow?.cnt ?? 0) > 0 || hasDemoData ? 'ready' : 'available',
+        status: realConfCount > 0 ? 'verified' : anyConfCount > 0 || hasDemoData ? 'configured' : 'unknown',
+        owner: 'Jira & Confluence admin',
         explanation:
-          Number(confRow?.cnt ?? 0) > 0
-            ? 'Confluence citations and decision-drift monitoring are linked to active records.'
-            : 'Confluence is supported when installed alongside Jira; run an exposure check to link pages.',
+          realConfCount > 0
+            ? `Verified with ${realConfCount} non-demo Confluence citation(s) linked to project records.`
+            : anyConfCount > 0 || hasDemoData
+              ? 'Demo Confluence references exist, but no live non-demo Confluence page has been verified yet.'
+              : 'Confluence access has not been verified on a live page yet; run an exposure check on a team request to link permitted pages.',
         recoveryAction:
-          Number(confRow?.cnt ?? 0) > 0
+          realConfCount > 0
             ? null
-            : 'Open Callbacks and click "Assess our exposure" to cite Confluence design docs.',
+            : 'Open Team requests (Callbacks) and select "Assess our exposure" on a project with accessible Confluence pages.',
       },
       {
         key: 'teamwork_graph',
         label: 'Teamwork Graph',
-        status: graphAnyHealthy
-          ? 'ready'
+        status: graphAllHealthy
+          ? 'verified'
           : graphAnyUnhealthy
             ? 'fallback_active'
             : 'available',
-        explanation: graphAnyHealthy
-          ? 'Teamwork Graph health probe succeeded and live organizational relationships are active.'
+        owner: 'Organization admin',
+        explanation: graphAllHealthy
+          ? `All ${graphHealth.length} recorded Teamwork Graph health probe(s) succeeded.`
           : graphAnyUnhealthy
-            ? 'Teamwork Graph probe returned empty or unavailable; Jira area and code-clue fallback is active.'
-            : 'Teamwork Graph scopes are configured; fallback matching runs automatically if Graph is unavailable.',
-        recoveryAction: graphAnyHealthy
+            ? 'One or more Teamwork Graph probes failed or returned unavailable; Using Jira fallback (shared areas and code clues) instead.'
+            : 'No Teamwork Graph health probe has completed yet; Jira area and code-clue fallback runs automatically until Graph is verified.',
+        recoveryAction: graphAllHealthy
           ? null
-          : 'Verify org-admin installation and configure the persisted Cypher query key in Settings & Bridge.',
+          : 'Confirm org-admin Graph access and set the persisted Cypher query key in Settings & bridge.',
       },
       {
         key: 'bitbucket_verification',
         label: 'Bitbucket verification & replay pipeline',
-        status: bitbucketReady ? 'ready' : 'setup_required',
-        explanation: bitbucketReady
-          ? 'Signed HMAC bridge secret and web trigger URL are configured for normal-build watch and replays.'
-          : 'Bitbucket companion bridge secret is not configured yet. Local fire drills and built-in playground still work.',
-        recoveryAction: bitbucketReady
+        status: bitbucketVerified
+          ? 'verified'
+          : bitbucketConfigured
+            ? 'configured'
+            : 'setup_required',
+        owner: 'Jira admin & Bitbucket workspace admin',
+        docsPath: 'snippets/README.md',
+        explanation: bitbucketVerified
+          ? `Verified: signed bridge configured and received ${verifiedReplayCount} CI replay(s) and ${testReportCount} normal-build test report(s).`
+          : bitbucketConfigured
+            ? 'Configured locally (bridge URL and secret saved), but no Bitbucket replay or normal-build test report has arrived yet. Custom repository binding currently uses the development setup path.'
+            : 'Needs setup: Bitbucket companion bridge secret is not configured yet. Local fire drills and built-in exercises still work.',
+        recoveryAction: bitbucketVerified
           ? null
-          : 'Rotate a bridge secret in Settings & Bridge and paste the URL + secret into the Bitbucket companion app.',
+          : bitbucketConfigured
+            ? 'Complete workspace pairing, watched branch, repository binding, patches, and test-report steps in snippets/README.md, then run a pipeline build.'
+            : 'Rotate a bridge secret in Settings & bridge, paste URL + secret in Bitbucket workspace settings, and follow snippets/README.md.',
       },
       {
         key: 'external_mcp',
         label: 'External MCP client',
         status: 'optional',
+        owner: 'Organization admin & developer',
         explanation:
           'Ten read/drill MCP tools (including query_org_memory and investigate_change_risk) are declared for IDE coding agents.',
         recoveryAction:

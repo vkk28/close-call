@@ -914,22 +914,44 @@ export function createMapService(deps: MapServiceDeps) {
     const allowed = await createViewerAccess(db, permissions, viewerAccountId).visibleIds(
       rows.map((row) => String(row['id'])),
     );
+    const allowedIds = [...allowed];
+    const sgRows =
+      allowedIds.length > 0
+        ? await queryByIds<{ close_call_id: string; status: ProtectionStatus }>(
+            db,
+            `SELECT h.close_call_id, ss.status
+             FROM holes h
+             JOIN safeguards sg ON sg.hole_id = h.id
+             JOIN safeguard_status ss ON ss.safeguard_id = sg.id
+             WHERE h.close_call_id IN (:ids)`,
+            allowedIds,
+          )
+        : [];
+    const statusesByCc = new Map<string, ProtectionStatus[]>();
+    for (const s of sgRows) {
+      const list = statusesByCc.get(s.close_call_id) ?? [];
+      list.push(s.status);
+      statusesByCc.set(s.close_call_id, list);
+    }
 
     const items: PageCloseCallsResponse['closeCalls'] = [];
     let restrictedCount = 0;
 
     for (const r of rows) {
+      const id = String(r['id']);
       const isDemo = Boolean(r['is_demo']);
-      if (!allowed.has(String(r['id']))) {
+      if (!allowed.has(id)) {
         restrictedCount += 1;
         continue;
       }
+      const statuses = statusesByCc.get(id) ?? [];
       items.push({
-        id: String(r['id']),
+        id,
         consequence: String(r['consequence']),
         faultVectorName: r['fv_name'] ? String(r['fv_name']) : null,
         saveLayerName: r['layer_name'] ? String(r['layer_name']) : null,
         occurredAt: toIsoUtc(r['occurred_at']),
+        protectionStatus: statuses.length > 0 ? worstProtectionStatus(statuses) : 'unverified',
         isDemo,
       });
     }

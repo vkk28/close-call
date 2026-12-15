@@ -780,8 +780,37 @@ export function createActionService(deps: ActionServiceDeps) {
       });
     }
 
+    const unavailableEvidence: string[] = [];
+    if (!input.projectKey) {
+      unavailableEvidence.push(
+        'Open Jira work items, Confluence decision drift, and receiving-team callback conflicts were not checked because no projectKey was provided.',
+      );
+    }
+    if (ccRes.restrictedCount > 0) {
+      unavailableEvidence.push(
+        `${ccRes.restrictedCount} matching close call(s) were excluded because of source permissions.`,
+      );
+    }
+    const scopePrompt =
+      !input.projectKey && !input.area
+        ? 'Specify a Jira project key (for example BILL) or area name to check open work items, policy drift, and team-specific exceptions.'
+        : null;
+
     const insufficientEvidence = findings.length === 0;
+    const lead = findings[0] ?? null;
+    const headlineFinding = lead
+      ? `${lead.topic}: ${lead.summary}`
+      : "The records checked don't establish enough evidence for this scope.";
+    const nextCheck = lead
+      ? lead.recommendedNextStep
+      : scopePrompt ??
+        'Confirm relevant close calls or verify project and Confluence permissions.';
+
     return {
+      headlineFinding,
+      nextCheck,
+      scopePrompt,
+      unavailableEvidence,
       query: input.query,
       projectKey: input.projectKey ?? null,
       area: input.area ?? null,
@@ -918,7 +947,27 @@ export function createActionService(deps: ActionServiceDeps) {
       ]),
     );
 
+    const unavailableEvidence: string[] = [];
+    if (!input.projectKey && !input.area && !input.file && !input.repo) {
+      unavailableEvidence.push(
+        'No projectKey, area, file, or repo filter was supplied — results are broad across accessible records.',
+      );
+    }
+    if (ccRes.restrictedCount > 0) {
+      unavailableEvidence.push(
+        `${ccRes.restrictedCount} matching close call(s) were excluded due to permissions.`,
+      );
+    }
+    const nextCheck =
+      currentVerificationStatus.some((s) => s.status === 'protection_lost')
+        ? 'At least one safeguard reports Protection lost: compare normal-build test selection and assertion strength, then rerun the active challenge.'
+        : behavioralConstraints[0]
+          ? `Run the active behavioral challenge (${behavioralConstraints[0].challengeId}) and check legitimate exceptions before merging.`
+          : 'Provide a projectKey, area, or file path to narrow matching safeguards and guardrails.';
+
     return {
+      nextCheck,
+      unavailableEvidence,
       confirmedLessons: ccRes.items,
       behavioralConstraints,
       smallestCounterexample: ce

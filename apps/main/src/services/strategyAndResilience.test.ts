@@ -245,6 +245,34 @@ describe('Strategy services: decision drift, dependency intelligence, readiness,
     expect(
       readinessFallback.capabilities.find((c) => c.key === 'teamwork_graph')?.status,
     ).toBe('fallback_active');
+
+    // Saved bridge secret + URL WITHOUT any CI replay/test report must report 'configured' (not 'ready' or 'verified')
+    const strategyConfigured = createStrategyService({
+      db,
+      permissions: makePerms(),
+      productApi: makeProductApi(),
+      secrets: {
+        getSecret: async () => 'k'.repeat(43),
+        setSecret: async () => undefined,
+        getWebTriggerUrl: async () => 'https://example.webtrigger.atlassian.app/public/x',
+      },
+    });
+    const rConfigured = await strategyConfigured.getReadinessStatus();
+    const bbConfigured = rConfigured.capabilities.find((c) => c.key === 'bitbucket_verification');
+    expect(bbConfigured?.status).toBe('configured');
+    expect(bbConfigured?.docsPath).toBe('snippets/README.md');
+    expect(bbConfigured?.owner).toBeTruthy();
+
+    // Once an actual normal-build test report arrives, Bitbucket verification upgrades to 'verified'
+    await db.execute(
+      `INSERT INTO test_report_checks
+       (id, repo_ref, branch, commit_sha, pipeline_uuid, total_cases, present, missing, failed, checked_at)
+       VALUES ('01TRC_RDY_1', 'ws/billing', 'main', 'sha_rdy', '{pipe-rdy}', 2, '[]', '[]', '[]', '2026-12-10 05:00:00.000')`,
+    );
+    const rVerified = await strategyConfigured.getReadinessStatus();
+    expect(
+      rVerified.capabilities.find((c) => c.key === 'bitbucket_verification')?.status,
+    ).toBe('verified');
   });
 
   it('recovers abandoned jobs, rule checks, exposure checks, and stale queued replays without harming fresh active rows', async () => {

@@ -27,11 +27,15 @@ export function IssueContextGlance() {
       label="close calls"
     >
       {(data) => {
-        const topAdvisory = data.advisories[0];
+        const urgentAdvisory =
+          data.advisories.find((a) => a.protectionLost) ?? data.advisories[0] ?? null;
+        const otherAdvisoryCount = urgentAdvisory
+          ? Math.max(0, data.advisories.length - 1)
+          : 0;
         return (
           <Stack space="space.100">
             <Inline space="space.100" shouldWrap>
-              <Lozenge>{data.closeCalls.length} recorded</Lozenge>
+              <Lozenge>{data.closeCalls.length} on this work item</Lozenge>
               {data.closeCalls.some((c) => c.isDemo) || data.suggestions.some((c) => c.isDemo) ? (
                 <Lozenge>Demo data</Lozenge>
               ) : null}
@@ -42,13 +46,31 @@ export function IssueContextGlance() {
                 <Lozenge>{data.restrictedCount} restricted</Lozenge>
               ) : null}
             </Inline>
-            {topAdvisory ? (
-              <SectionMessage appearance={topAdvisory.protectionLost ? 'error' : 'warning'}>
-                <Text>{topAdvisory.message}</Text>
+            {urgentAdvisory ? (
+              <SectionMessage
+                appearance={urgentAdvisory.protectionLost ? 'error' : 'warning'}
+                title={
+                  urgentAdvisory.protectionLost
+                    ? `Protection lost · ${urgentAdvisory.areaName}`
+                    : `Advisory · ${urgentAdvisory.areaName}`
+                }
+              >
+                <Stack space="space.050">
+                  <Text>
+                    {urgentAdvisory.faultVectorName}
+                    {otherAdvisoryCount > 0
+                      ? ` (+${otherAdvisoryCount} other risk${otherAdvisoryCount === 1 ? '' : 's'} in panel)`
+                      : ''}
+                  </Text>
+                  <Text>
+                    Inspect: Project ({projectId}) → Close Call → Compare runs
+                  </Text>
+                </Stack>
               </SectionMessage>
             ) : (
               <Text>
-                Open the Close Call panel on this work item to review or report a close call.
+                Open the Close Call panel on this work item to review records or report a close
+                call.
               </Text>
             )}
           </Stack>

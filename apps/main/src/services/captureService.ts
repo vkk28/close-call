@@ -537,7 +537,13 @@ export function createCaptureService(deps: CaptureServiceDeps) {
     viewerAccountId: string,
     input: ConfirmCloseCallInput,
   ): Promise<ConfirmCloseCallResponse> {
-    validateReportText(input.consequence, input.newAreaName, input.proposedFix);
+    // Enforce confidential isolation server-side regardless of client payload.
+    const confidential = Boolean(input.confidential);
+    const effectiveProposedFix = confidential ? null : (input.proposedFix ?? null);
+    const effectiveCreateComponent = confidential ? false : Boolean(input.createJiraComponent);
+    const effectiveCatcherHidden = confidential ? false : Boolean(input.catcherHidden);
+
+    validateReportText(input.consequence, input.newAreaName, effectiveProposedFix);
     const cc = await db.queryOne<{
       id: string;
       project_id: string;
@@ -564,6 +570,10 @@ export function createCaptureService(deps: CaptureServiceDeps) {
 
     const now = nowUtcSql();
     let areaId = input.areaId ?? null;
+    let createdComponentName: string | null = null;
+    const unsentDrafts: string[] = [];
+    const partialFailures: string[] = [];
+
     if (
       areaId &&
       !(await db.queryOne('SELECT id FROM areas WHERE id = ? AND project_id = ?', [
@@ -576,15 +586,28 @@ export function createCaptureService(deps: CaptureServiceDeps) {
     if (!areaId && input.newAreaName) {
       let componentId: string | null = null;
       if (
-        !input.confidential &&
-        input.createJiraComponent &&
+        !confidential &&
+        effectiveCreateComponent &&
         (await permissions.canCreateJiraComponent(cc.project_id))
       ) {
-        const createdComp = await productApi.createJiraComponentAsUser({
-          projectIdOrKey: cc.project_id,
-          name: input.newAreaName,
-        });
-        componentId = createdComp?.id ?? null;
+        try {
+          const createdComp = await productApi.createJiraComponentAsUser({
+            projectIdOrKey: cc.project_id,
+            name: input.newAreaName,
+          });
+          componentId = createdComp?.id ?? null;
+          if (componentId) {
+            createdComponentName = input.newAreaName.trim();
+          } else {
+            partialFailures.push(
+              `Saved area "${input.newAreaName.trim()}" in Close Call, but could not create the Jira component.`,
+            );
+          }
+        } catch {
+          partialFailures.push(
+            `Saved area "${input.newAreaName.trim()}" in Close Call, but creating the Jira component failed.`,
+          );
+        }
       }
       areaId = ulid();
       await db.execute(
@@ -595,7 +618,7 @@ export function createCaptureService(deps: CaptureServiceDeps) {
           cc.project_id,
           input.newAreaName.trim(),
           componentId,
-          input.confidential ? 'confidential' : viewerAccountId,
+          confidential ? 'confidential' : viewerAccountId,
           now,
         ],
       );
@@ -624,7 +647,7 @@ export function createCaptureService(deps: CaptureServiceDeps) {
       ],
     );
     if (!claimed.affectedRows) throw new Error('This suggestion has already been handled.');
-    if (input.confidential) {
+    if (confidential) {
       await db.execute('UPDATE signals SET actor_account_id = NULL WHERE close_call_id = ?', [
         cc.id,
       ]);
@@ -632,10 +655,8 @@ export function createCaptureService(deps: CaptureServiceDeps) {
 
     // Confidential reports store NULL reporter_account_id and NULL catcher_account_id
     const reportId = ulid();
-    const reporterAccountId = input.confidential ? null : viewerAccountId;
-    const catcherAccountId = input.confidential
-      ? null
-      : (input.catcherAccountId ?? viewerAccountId);
+    const reporterAccountId = confidential ? null : viewerAccountId;
+    const catcherAccountId = confidential ? null : (input.catcherAccountId ?? viewerAccountId);
 
     await db.execute(
       `INSERT INTO reports
@@ -646,8 +667,8 @@ export function createCaptureService(deps: CaptureServiceDeps) {
         reportId,
         cc.id,
         catcherAccountId,
-        Boolean(input.catcherHidden),
-        Boolean(input.confidential),
+        effectiveCatcherHidden,
+        confidential,
         reporterAccountId,
         input.caughtByLayerId,
         JSON.stringify(input.shouldHaveLayerIds),
@@ -672,7 +693,7 @@ export function createCaptureService(deps: CaptureServiceDeps) {
 
       let patchedAtVal: string | null = null;
 
-      if (input.confidential) {
+      if (confidential) {
         // An asUser write would identify the reporter in the destination product.
         artifactRef = null;
       } else if (artifactKind === 'test_work_item' || artifactKind === 'check_work_item') {
@@ -680,21 +701,34 @@ export function createCaptureService(deps: CaptureServiceDeps) {
           artifactKind === 'test_work_item'
             ? 'Add test for close call'
             : 'Add check for close call';
-        const created = await productApi.createWorkItemAsUser({
-          projectIdOrKey: cc.project_id,
-          summary: `${prefix}: ${input.consequence}`.slice(0, 240),
-          description: [
-            `Created from Close Call ${cc.id}.`,
-            `Expected defense layer: ${layer.name}.`,
-            `Consequence: ${input.consequence}`,
-          ].join('\n'),
-          linkToIssueId: cc.issue_id,
-        });
-        artifactRef = created?.key ?? null;
-        if (artifactRef) createdArtifactRefs.push(artifactRef);
+        try {
+          const created = await productApi.createWorkItemAsUser({
+            projectIdOrKey: cc.project_id,
+            summary: `${prefix}: ${input.consequence}`.slice(0, 240),
+            description: [
+              `Created from Close Call ${cc.id}.`,
+              `Expected defense layer: ${layer.name}.`,
+              `Consequence: ${input.consequence}`,
+            ].join('\n'),
+            linkToIssueId: cc.issue_id,
+          });
+          artifactRef = created?.key ?? null;
+          if (artifactRef) {
+            createdArtifactRefs.push(artifactRef);
+          } else {
+            partialFailures.push(
+              `Recorded the ${layer.name} gap, but could not create its Jira work item.`,
+            );
+          }
+        } catch {
+          partialFailures.push(
+            `Recorded the ${layer.name} gap, but creating its Jira work item failed.`,
+          );
+        }
       } else if (artifactKind === 'guardrail') {
         artifactRef = 'guardrail pending';
         aiReviewHoleIds.push(holeId);
+        unsentDrafts.push('AI review guardrail draft (awaiting admin review)');
       } else if (artifactKind === 'checklist_item') {
         // M8 Design-review hole: maintain area design checklist on a Confluence draft page
         const siteCfg = await getScopedSettings(db, `project:${cc.project_id}`);
@@ -704,20 +738,32 @@ export function createCaptureService(deps: CaptureServiceDeps) {
             ? await db.queryOne<{ name: string }>('SELECT name FROM areas WHERE id = ?', [areaId])
             : null;
           const areaLabel = areaRow?.name ?? cc.project_id;
-          const draftPage = await productApi.createConfluenceDraftAsApp({
-            spaceId,
-            title: `Design review checklist — ${areaLabel}`,
-            bodyHtml: `<p>De-identified Close Call design review checklist item for ${storageText(areaLabel)}.</p><ul><li>Verify defense against: ${storageText(input.consequence)}</li></ul>`,
-          });
-          if (draftPage?.id) {
-            artifactRef = `confluence:page:${draftPage.id}`;
-            createdArtifactRefs.push(artifactRef);
-            patchedAtVal = now;
-          } else {
+          try {
+            const draftPage = await productApi.createConfluenceDraftAsApp({
+              spaceId,
+              title: `Design review checklist — ${areaLabel}`,
+              bodyHtml: `<p>De-identified Close Call design review checklist item for ${storageText(areaLabel)}.</p><ul><li>Verify defense against: ${storageText(input.consequence)}</li></ul>`,
+            });
+            if (draftPage?.id) {
+              artifactRef = `confluence:page:${draftPage.id}`;
+              createdArtifactRefs.push(artifactRef);
+              unsentDrafts.push(`Confluence design checklist draft (${artifactRef})`);
+              patchedAtVal = now;
+            } else {
+              artifactRef = 'checklist pending';
+              partialFailures.push(
+                'Recorded the design review gap, but could not create a Confluence checklist draft.',
+              );
+            }
+          } catch {
             artifactRef = 'checklist pending';
+            partialFailures.push(
+              'Recorded the design review gap, but creating the Confluence checklist draft failed.',
+            );
           }
         } else {
           artifactRef = 'checklist pending';
+          unsentDrafts.push('Design checklist pending (configure a Confluence space in Settings)');
         }
       }
 
@@ -774,20 +820,29 @@ export function createCaptureService(deps: CaptureServiceDeps) {
     let draftedCallbackId: string | null = null;
     let graphFallbackNotice: string | null = null;
 
-    if (!input.confidential && deps.onAfterConfirm && input.impactClass !== 'minor') {
-      const hookRes = await deps.onAfterConfirm({
-        closeCallId: cc.id,
-        projectId: cc.project_id,
-        issueId: cc.issue_id,
-        areaId,
-        faultVectorId: input.faultVectorId,
-        consequence: input.consequence,
-        proposedFix: input.proposedFix ?? null,
-        actorAccountId: viewerAccountId,
-        aiReviewHoleIds,
-      });
-      draftedCallbackId = hookRes.callbackId;
-      graphFallbackNotice = hookRes.graphFallbackNotice;
+    if (!confidential && deps.onAfterConfirm && input.impactClass !== 'minor') {
+      try {
+        const hookRes = await deps.onAfterConfirm({
+          closeCallId: cc.id,
+          projectId: cc.project_id,
+          issueId: cc.issue_id,
+          areaId,
+          faultVectorId: input.faultVectorId,
+          consequence: input.consequence,
+          proposedFix: effectiveProposedFix,
+          actorAccountId: viewerAccountId,
+          aiReviewHoleIds,
+        });
+        draftedCallbackId = hookRes.callbackId;
+        graphFallbackNotice = hookRes.graphFallbackNotice;
+        if (draftedCallbackId) {
+          unsentDrafts.push('Team request draft (unsent — requires lead approval in Team requests)');
+        }
+      } catch {
+        partialFailures.push(
+          'Close call saved, but drafting follow-up team requests or guardrails failed.',
+        );
+      }
     }
 
     return {
@@ -797,6 +852,9 @@ export function createCaptureService(deps: CaptureServiceDeps) {
       createdArtifactRefs,
       draftedCallbackId,
       graphFallbackNotice,
+      createdComponentName,
+      unsentDrafts,
+      partialFailures,
     };
   }
 
@@ -804,7 +862,9 @@ export function createCaptureService(deps: CaptureServiceDeps) {
     viewerAccountId: string,
     input: ReportCloseCallInput,
   ): Promise<ConfirmCloseCallResponse> {
-    validateReportText(input.consequence, input.newAreaName, input.proposedFix);
+    const confidential = Boolean(input.confidential);
+    const effectiveProposedFix = confidential ? null : (input.proposedFix ?? null);
+    validateReportText(input.consequence, input.newAreaName, effectiveProposedFix);
     const closeCallId = ulid();
     const now = nowUtcSql();
     const layers = await getLayersForProject(db, input.projectId);
@@ -858,15 +918,16 @@ export function createCaptureService(deps: CaptureServiceDeps) {
       impactClass: input.impactClass,
       areaId: input.areaId ?? null,
       newAreaName: input.newAreaName,
+      createJiraComponent: false,
       faultVectorId: input.faultVectorId,
       caughtByLayerId: input.caughtByLayerId,
       shouldHaveLayerIds: input.shouldHaveLayerIds,
       notApplicableLayerIds: input.notApplicableLayerIds,
-      catcherAccountId: input.confidential ? null : viewerAccountId,
-      catcherHidden: input.catcherHidden,
-      confidential: input.confidential,
+      catcherAccountId: confidential ? null : viewerAccountId,
+      catcherHidden: confidential ? false : input.catcherHidden,
+      confidential,
       note: input.note ?? null,
-      proposedFix: input.proposedFix ?? null,
+      proposedFix: effectiveProposedFix,
     });
   }
 

@@ -399,6 +399,7 @@ export const PageCloseCallsResponseSchema = z.object({
       faultVectorName: z.string().nullable(),
       saveLayerName: z.string().nullable(),
       occurredAt: IsoDateTimeSchema,
+      protectionStatus: ProtectionStatusSchema.optional(),
       isDemo: z.boolean(),
     }),
   ),

@@ -21,6 +21,7 @@ function ConfigureGadget({ initial }: { initial: string }) {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const projectId = projectKey(value);
+  const hasInvalidKey = value.trim().length > 0 && !projectId;
 
   async function save() {
     if (!projectId || saving) return;
@@ -40,13 +41,18 @@ function ConfigureGadget({ initial }: { initial: string }) {
       <Textfield
         id="project-key"
         value={value}
+        placeholder="BILL"
         isDisabled={saving}
         onChange={(e) => {
           setValue(e.target.value);
           setFailed(false);
         }}
       />
-      <Text>Enter the letters before the issue number, for example BILL in BILL-123.</Text>
+      <Text>
+        {hasInvalidKey
+          ? 'Invalid project key. Use letters, digits, or underscores starting with a letter (for example BILL in BILL-123).'
+          : 'Enter the letters before the issue number, for example BILL in BILL-123.'}
+      </Text>
       {failed && (
         <SectionMessage appearance="error">
           <Text>Could not save this gadget. Try again.</Text>
@@ -63,10 +69,20 @@ export function DashboardGadgetApp() {
   const ctx = useProductContext();
   if (!ctx) return <Text>Loading dashboard…</Text>;
   const ext = ctx.extension as
-    { entryPoint?: string; gadgetConfiguration?: { projectId?: string } } | undefined;
-  const projectId = projectKey(ext?.gadgetConfiguration?.projectId);
+    | { entryPoint?: string; gadgetConfiguration?: { projectId?: string } }
+    | undefined;
+  const rawConfigured = ext?.gadgetConfiguration?.projectId;
+  const projectId = projectKey(rawConfigured);
   if (ext?.entryPoint === 'edit') return <ConfigureGadget key={projectId} initial={projectId} />;
-  if (!projectId) return <Text>Edit this gadget to choose a Jira project.</Text>;
+  if (!projectId) {
+    return (
+      <Text>
+        {typeof rawConfigured === 'string' && rawConfigured.trim()
+          ? 'Invalid Jira project key configured. Edit this gadget and enter a key such as BILL (from BILL-123).'
+          : 'Edit this gadget to choose a Jira project (for example BILL).'}
+      </Text>
+    );
+  }
 
   return (
     <ResolverView<GadgetSummary>
@@ -74,37 +90,84 @@ export function DashboardGadgetApp() {
       payload={{ projectId }}
       label="defense summary"
     >
-      {(summary) => (
-        <Box padding="space.150">
-          <Stack space="space.150">
-            <Inline spread="space-between" alignBlock="center" shouldWrap>
-              <Heading as="h4">
-                {summary.projectId} · Last {summary.windowDays} days
-              </Heading>
-              {summary.hasDemoData ? <Lozenge>Demo data</Lozenge> : null}
-            </Inline>
-            {summary.notEnoughData && <Text>Not enough data yet to compare defenses.</Text>}
-            <Inline space="space.150" shouldWrap>
-              <Lozenge>{summary.recordedCloseCalls} recorded close calls</Lozenge>
-              <Lozenge appearance={summary.escapes > 0 ? 'removed' : 'default'}>
-                {summary.escapes} escapes
-              </Lozenge>
-              <Lozenge>{summary.openHoles} open holes</Lozenge>
-              <Lozenge appearance={summary.protectionLostCount > 0 ? 'removed' : 'default'}>
-                {summary.protectionLostCount} protection lost
-              </Lozenge>
-            </Inline>
-            {summary.protectionLostAlerts.map((alert) => (
-              <SectionMessage key={alert.safeguardId} appearance="error" title={alert.headline}>
-                <Text>{alert.reason}</Text>
-              </SectionMessage>
-            ))}
-            <Text>
-              Counts recorded close calls only. Silent catches by tests and CI are undercounted.
-            </Text>
-          </Stack>
-        </Box>
-      )}
+      {(summary) => {
+        const lostTotal = summary.protectionLostCount ?? summary.protectionLostAlerts.length;
+        const shownAlerts = summary.protectionLostAlerts.length;
+        const isEmpty = summary.recordedCloseCalls === 0 && lostTotal === 0;
+
+        return (
+          <Box padding="space.150">
+            <Stack space="space.150">
+              {/* 1. Project & period */}
+              <Inline spread="space-between" alignBlock="center" shouldWrap>
+                <Heading as="h4">
+                  {summary.projectId} · Last {summary.windowDays} days
+                </Heading>
+                <Inline space="space.050" shouldWrap>
+                  <Lozenge appearance={lostTotal > 0 ? 'removed' : 'success'}>
+                    {lostTotal} protection lost
+                  </Lozenge>
+                  {summary.hasDemoData ? <Lozenge>Demo data</Lozenge> : null}
+                </Inline>
+              </Inline>
+
+              {/* 2. Current losses & one next step BEFORE general totals */}
+              {lostTotal > 0 ? (
+                <Stack space="space.100">
+                  {lostTotal > shownAlerts ? (
+                    <Text>
+                      Showing {shownAlerts} of {lostTotal} safeguards with protection lost.
+                    </Text>
+                  ) : null}
+                  {summary.protectionLostAlerts.map((alert) => (
+                    <SectionMessage
+                      key={alert.safeguardId}
+                      appearance="error"
+                      title={alert.headline}
+                    >
+                      <Text>{alert.reason}</Text>
+                    </SectionMessage>
+                  ))}
+                  <Text>
+                    Next step: Open Project ({summary.projectId}) → Close Call → Compare runs.
+                  </Text>
+                </Stack>
+              ) : isEmpty ? (
+                <Stack space="space.050">
+                  <Text>
+                    No close calls recorded for {summary.projectId} in the last {summary.windowDays}{' '}
+                    days (or records are restricted by project permissions).
+                  </Text>
+                  <Text>
+                    Next step: Open Project ({summary.projectId}) → Close Call to explore the
+                    read-only example or confirm a close call.
+                  </Text>
+                </Stack>
+              ) : (
+                <Text>
+                  No safeguards currently report protection lost. Next step: open Project (
+                  {summary.projectId}) → Close Call to review open gaps.
+                </Text>
+              )}
+
+              {/* 3. General totals & caveats */}
+              {summary.notEnoughData ? (
+                <Text>Not enough data yet to compare defenses across layers.</Text>
+              ) : null}
+              <Inline space="space.100" shouldWrap>
+                <Lozenge>{summary.recordedCloseCalls} recorded close calls</Lozenge>
+                <Lozenge appearance={summary.escapes > 0 ? 'removed' : 'default'}>
+                  {summary.escapes} escapes
+                </Lozenge>
+                <Lozenge>{summary.openHoles} open gaps</Lozenge>
+              </Inline>
+              <Text>
+                Counts recorded close calls only. Silent catches by tests and CI are undercounted.
+              </Text>
+            </Stack>
+          </Box>
+        );
+      }}
     </ResolverView>
   );
 }

@@ -121,9 +121,16 @@ describe('Package 7 — MCP client workflow, Refunds exception conflict evaluati
       app: { id: string; rovo: { tag: string } };
       modules: {
         'rovo:mcp': Array<{ tools: string[] }>;
+        'rovo:agent': Array<{ description: string; conversationStarters: string[] }>;
         action: Array<{ key: string; actionVerb: string }>;
       };
     };
+    expect(manifestYaml.modules['rovo:agent'][0]!.description).toBe(
+      'Check whether a past near miss could happen again before you change code.',
+    );
+    expect(manifestYaml.modules['rovo:agent'][0]!.conversationStarters).toContain(
+      'Would one charge per order break split shipments?',
+    );
     const mcpTools = manifestYaml.modules['rovo:mcp'][0]!.tools;
     const expectedMcpTools = [
       'complete_fire_drill',
@@ -194,10 +201,19 @@ describe('Package 7 — MCP client workflow, Refunds exception conflict evaluati
       proposedChange: 'Allow at most one capture per order',
     });
     expect(risk.insufficientEvidence).toBe(false);
+    expect(risk.headlineFinding).toBeTruthy();
+    expect(risk.nextCheck).toBeTruthy();
     const conflictFinding = risk.findings.find((f) => f.severity === 'exception_conflict');
     expect(conflictFinding).toBeDefined();
     expect(conflictFinding!.topic).toContain('Proposed change conflicts');
     expect(conflictFinding!.summary).toContain('Refunds split-shipment');
+
+    // Ambiguous scope (no projectKey or area) asks for scope and reports unavailable evidence explicitly
+    const broadRisk = await actions.investigateChangeRisk('acc_dev', {
+      query: 'Would one charge per order break split shipments?',
+    });
+    expect(broadRisk.scopePrompt).toContain('Specify a Jira project key');
+    expect(broadRisk.unavailableEvidence.length).toBeGreaterThan(0);
     expect(conflictFinding!.recommendedNextStep).toContain('per-operation deduplication');
 
     // 3. Repeat with restricted access -> ZERO hidden Refunds/lesson/challenge information revealed!

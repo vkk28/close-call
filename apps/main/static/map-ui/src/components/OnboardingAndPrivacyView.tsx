@@ -8,9 +8,23 @@ import { invokeResolver } from '../bridge.js';
 import { useRequest } from '../useRequest.js';
 import { RetryNotice, ScrollTable } from './Feedback.js';
 
+function readinessLabel(status: ReadinessStatusValue): string {
+  if (status === 'verified') return 'Verified';
+  if (status === 'configured') return 'Configured';
+  if (status === 'ready') return 'Ready';
+  if (status === 'fallback_active') return 'Using Jira fallback';
+  if (status === 'setup_required') return 'Needs setup';
+  if (status === 'unknown') return 'Unknown';
+  if (status === 'available') return 'Available';
+  if (status === 'optional') return 'Optional';
+  return String(status).replaceAll('_', ' ');
+}
+
 function readinessClass(status: ReadinessStatusValue): string {
-  if (status === 'ready') return 'cc-lozenge cc-lozenge-success';
-  if (status === 'available' || status === 'optional') return 'cc-lozenge cc-lozenge-info';
+  if (status === 'verified' || status === 'ready') return 'cc-lozenge cc-lozenge-success';
+  if (status === 'configured' || status === 'available' || status === 'optional') {
+    return 'cc-lozenge cc-lozenge-info';
+  }
   if (status === 'fallback_active' || status === 'setup_required') {
     return 'cc-lozenge cc-lozenge-warning';
   }
@@ -202,16 +216,22 @@ export function OnboardingAndPrivacyView({
                 <tr key={cap.key}>
                   <td>
                     <strong>{cap.label}</strong>
+                    {cap.owner ? <div className="cc-muted">Owner: {cap.owner}</div> : null}
                   </td>
                   <td>
                     <span className={readinessClass(cap.status)}>
-                      {cap.status.replaceAll('_', ' ')}
+                      {readinessLabel(cap.status)}
                     </span>
                   </td>
                   <td>
                     <div>{cap.explanation}</div>
                     {cap.recoveryAction ? (
                       <div className="cc-muted">Next step: {cap.recoveryAction}</div>
+                    ) : null}
+                    {cap.docsPath ? (
+                      <div className="cc-muted">
+                        Pipeline setup guide: <code>{cap.docsPath}</code>
+                      </div>
                     ) : null}
                   </td>
                 </tr>

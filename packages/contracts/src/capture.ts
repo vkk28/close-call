@@ -157,6 +157,9 @@ export const ConfirmCloseCallResponseSchema = z.object({
   createdArtifactRefs: z.array(z.string()),
   draftedCallbackId: UlidSchema.nullable(),
   graphFallbackNotice: z.string().nullable(),
+  createdComponentName: z.string().nullable().optional(),
+  unsentDrafts: z.array(z.string()).optional(),
+  partialFailures: z.array(z.string()).optional(),
 });
 export type ConfirmCloseCallResponse = z.infer<typeof ConfirmCloseCallResponseSchema>;
 

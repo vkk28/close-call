@@ -315,10 +315,13 @@ export type PrivacyInspectionResponse = z.infer<typeof PrivacyInspectionResponse
 // ── #16: Live Integration Readiness ──
 
 export const ReadinessStatusValueSchema = z.enum([
+  'verified',
+  'configured',
   'ready',
   'available',
   'fallback_active',
   'setup_required',
+  'unknown',
   'optional',
 ]);
 export type ReadinessStatusValue = z.infer<typeof ReadinessStatusValueSchema>;
@@ -329,6 +332,8 @@ export const ReadinessCapabilitySchema = z.object({
   status: ReadinessStatusValueSchema,
   explanation: z.string(),
   recoveryAction: z.string().nullable(),
+  owner: z.string().optional(),
+  docsPath: z.string().nullable().optional(),
 });
 export type ReadinessCapability = z.infer<typeof ReadinessCapabilitySchema>;
 

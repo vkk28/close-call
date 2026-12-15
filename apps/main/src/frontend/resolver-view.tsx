@@ -53,7 +53,9 @@ function Request<T>({
   if (result === null)
     return (
       <SectionMessage appearance="error" title={`Could not load ${label}`}>
-        <Text>Check your access and try again.</Text>
+        <Text>
+          Check that the configured project key exists and you have access, then try again.
+        </Text>
         <Button
           onClick={() => {
             setResult(undefined);
