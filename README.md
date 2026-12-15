@@ -24,9 +24,9 @@ A three-way behavioral replay checks all three variants (`original` defect, `ove
 
 Opening Close Call in Jira gives first-time users three clear choices without requiring Bitbucket, Confluence, or AI budget up front:
 
-1. **Try a challenge (~60 seconds, zero writes)** — Run browser-local counterexample discovery across Payments, Inventory, and Scheduling, or switch to **Blind challenge mode** to diagnose hidden build/replay outcomes strictly from observable signals.
-2. **Explore a complete example (~2–3 minutes, read-only)** — Browse the full labeled Billing/Refunds/Checkout example (Defense Map, **Protection effectiveness**, Pattern Timeline, 5-stage Replay History, Protection Claim Card, Refunds split-shipment callback & contrast pair, Dependency Intelligence, Cross-team Verification Matrix, Decision Drift, and Privacy) with zero SQL writes, LLM calls, or project changes.
-3. **Connect your organization (live product)** — Inspect live readiness prerequisites and connect Jira, optional Confluence, Teamwork Graph, Rovo/MCP, and the optional Bitbucket companion.
+1. **Explore a complete example (~2 minutes, read-only)** — Browse the full labeled Billing/Refunds/Checkout example (Defense Map, **Protection effectiveness**, Pattern Timeline, decision-first **Compare runs**, Refunds split-shipment exception, **Changes at risk**, and **Setup & privacy**) with zero SQL writes, LLM calls, or project changes.
+2. **Try a challenge (~60 seconds, zero writes)** — Open browser-local **Counterexample discovery** across Payments, Inventory, and Scheduling, **Blind challenge mode** (`Predict → Diagnose → Reveal → Next case`), or the **Ledger simulator** directly.
+3. **Check project setup (live product)** — Jump directly to **Setup & privacy** readiness status (`Verified`, `Configured`, `Using Jira fallback`, `Needs setup`, `Unknown`) and connect Jira, optional Confluence, Teamwork Graph, Rovo/MCP, and the optional Bitbucket companion.
 
 ## Rovo Agent, Open-source Skill (`SKILL.md`) & 10 Declared MCP Tools
 

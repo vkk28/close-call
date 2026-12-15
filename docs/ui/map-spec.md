@@ -45,11 +45,12 @@ The Swiss cheese defense map is hand-built in SVG using **only `d3-scale`** (`sc
      - `protected`: `color.icon.success`
      - `unverified`: `color.icon.subtle`
 
-7. **Interaction, Table View & Keyboard Order:**
-   - **Hover / Focus:** Updates live status region showing exact counts (`passed`, `stopped`, `reached`, status, evidence counts).
-   - **Click / Enter / Space:** Opens the `"Would we catch it today?"` cell drill-down panel via `getCell`.
-   - **Tab Order:** Filter bar → View toggle (Swiss cheese / Table) → Lane focus buttons → Cells in reading order (row by row, left to right across slices) → Totals & Protection-lost cards.
-   - **Table View Columns:** Fault vector | each defense slice (`passed / reached` + status) | Users (escapes) | Open holes. Every number is clickable to open its drill-down sources.
+7. **Interaction, Table View, Narrow Compact List & Keyboard Order:**
+   - **Selection & Hover/Focus:** Updates a plain-language selected-cell summary with exact wording (`"4 slipped through (0 caught of 4 reaching Tests)"`, protection status, evidence counts) and a direct **View selected details** jump button. Never requires hover alone or tiny `D`/`O` marks alone to learn a result.
+   - **Click / Enter / Space:** Opens the `"Would we catch it today?"` cell drill-down panel via `getCell` (or static isolated sample fixture in example mode, with inert `Example item` references).
+   - **Tab Order:** Filter bar (**Filter by risk**, **Trace one close call**) → View toggle (**Map** / **Table view** / **Protection effectiveness**) → Risk filter buttons → Cells in reading order (row by row, left to right across slices) → Selected-cell summary & drill-down. Closing drill-down restores focus to the triggering cell.
+   - **Synchronized Views:** **Map** and **Table view** share risk filter, traced close call, and accessible cell labels verbatim.
+   - **Narrow Layout (`<= 600 px`):** Defaults to a readable vertical **Compact view by risk** list showing counts per check with zero horizontal overflow, while keeping **Show full diagram** selectable on demand.
    - **Reduced Motion:** All focus/hover transitions <= 120 ms, disabled under `@media (prefers-reduced-motion: reduce)`.
 
-The SVG uses a viewBox to fit the full sequence at desktop width. Narrow layouts preserve minimum label sizes in a horizontally scrolling region. Each cell has an accessible description with its counts and evidence. The table offers the same drill-down.
+The SVG uses a viewBox to fit the full sequence at desktop width, and narrow layouts lead with the vertical compact list by risk while keeping the full diagram opt-in inside a named scrolling region. Each cell has an accessible description with its counts and evidence. The table offers the same drill-down.

@@ -23,10 +23,27 @@ All UI copy follows sentence case, short plain wording, zero exclamation marks, 
 | `RECORDED_RUN` | `Recorded run` |
 | `SAMPLE_EXERCISE_LABEL` | `Sample exercise: built-in model, not your code` |
 | `ACTION_COMPARE_RUNS` | `Compare runs` |
-| `ACTION_OPEN_REPAIR` | `Open repair` |
-| `ACTION_REPLAY_AFTER_REPAIR` | `Replay after repair` |
+| `ACTION_OPEN_REPAIR` | `Open repair` *(real accessible Jira issue only)* |
+| `ACTION_VIEW_RECORDED_REPAIR` | `View recorded repair` / `How to rerun in Bitbucket` / `Review repair steps` *(contextual)* |
+| `ORDINARY_BUILD_UNKNOWN` | `Ordinary build unknown` *(when no independent normal-build test report matches)* |
+| `UNVERIFIED_INVENTORY` | `Inventory has a test, but no replay has verified it yet.` |
+| `SAMPLE_BAR_COPY` | `Read-only example · Practice here without changing your project.` |
+| `BLIND_PRIVACY_NOTE` | `Your guess stays in this tab.` |
 | `SUGGESTION_PRIVATE_LABEL` | `Visible only to you until confirmed` |
 | `RECORDED_ONLY_LEGEND` | `Counts recorded close calls only. Silent catches by tests and CI are undercounted.` |
+
+## Project Navigation & Plain-Language Labels
+
+| Established term (kept in help/diagnostics) | Primary UI label |
+|---|---|
+| Holes & exercise | `Protection gaps & exercise` |
+| Fault vector | `Risk type` |
+| Callbacks | `Team requests` |
+| Dependencies & drift | `Changes at risk` |
+| Quick start & privacy | `Setup & privacy` |
+| Swiss cheese view | `Map` |
+| Focus lane | `Filter by risk` |
+| Try box | `Preview a comment or code change` |
 
 ## Protection-Lost Card Pattern
 
