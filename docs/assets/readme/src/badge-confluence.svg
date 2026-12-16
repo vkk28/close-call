@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="224" height="52" viewBox="0 0 224 52" role="img" aria-label="Confluence">
+  <rect x="2" y="2" width="220" height="48" rx="24" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2.5"/>
+  <circle cx="30" cy="26" r="6.5" fill="#64748B"/>
+  <text x="124" y="33" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#0F172A">Confluence</text>
+</svg>

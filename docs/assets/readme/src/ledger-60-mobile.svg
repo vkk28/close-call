@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="1040" viewBox="0 0 780 1040" role="img" aria-label="Same input A, A, B across three implementations: original defect records A plus A for $60; deduplication records A plus B for $60; one-charge limit records A for $30 blocking B.">
+  <rect x="12" y="10" width="756" height="1018" rx="22" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2.5"/>
+
+  <text x="42" y="56" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="19" font-weight="700" fill="#0002AB" letter-spacing="1">INPUT: A → A → B  (CAP: 2)</text>
+  <text x="42" y="88" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#475569">Two $30 shipments plus one retry of A</text>
+
+  <!-- Input chips -->
+  <rect x="42" y="110" width="186" height="64" rx="12" fill="#F8FAFC" stroke="#0002AB" stroke-width="2.5"/>
+  <circle cx="80" cy="142" r="20" fill="#0002AB"/>
+  <text x="80" y="149" text-anchor="middle" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="21" font-weight="800" fill="#FFFFFF">A</text>
+  <text x="114" y="150" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="22" font-weight="700" fill="#0F172A">$30</text>
+
+  <text x="256" y="152" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" font-weight="800" fill="#64748B">→</text>
+
+  <rect x="284" y="108" width="212" height="68" rx="12" fill="#FFFBEB" stroke="#FDB001" stroke-width="3.2"/>
+  <circle cx="322" cy="142" r="21" fill="#FDB001"/>
+  <text x="322" y="149" text-anchor="middle" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="21" font-weight="800" fill="#0F172A">A</text>
+  <text x="356" y="138" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="19" font-weight="800" fill="#92400E">RETRY</text>
+  <text x="356" y="160" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="18" font-weight="700" fill="#B45309">$30</text>
+
+  <text x="524" y="152" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" font-weight="800" fill="#64748B">→</text>
+
+  <rect x="552" y="110" width="186" height="64" rx="12" fill="#F8FAFC" stroke="#0002AB" stroke-width="2.5"/>
+  <circle cx="590" cy="142" r="20" fill="#0002AB"/>
+  <text x="590" y="149" text-anchor="middle" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="21" font-weight="800" fill="#FFFFFF">B</text>
+  <text x="624" y="150" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="22" font-weight="700" fill="#0F172A">$30</text>
+
+  <!-- Card 1: Original defect -->
+  <rect x="42" y="206" width="696" height="292" rx="16" fill="#FFFFFF" stroke="#DC2626" stroke-width="2.6"/>
+  <path d="M 58 206 H 722 A 16 16 0 0 1 738 222 V 270 H 42 V 222 A 16 16 0 0 1 58 206 Z" fill="#FEF2F2"/>
+  <text x="70" y="248" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="800" fill="#991B1B">✕  Original defect</text>
+
+  <rect x="70" y="288" width="640" height="58" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.8"/>
+  <circle cx="108" cy="317" r="18" fill="#0002AB"/>
+  <text x="108" y="324" text-anchor="middle" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="19" font-weight="800" fill="#FFFFFF">A</text>
+  <text x="142" y="325" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" font-weight="600" fill="#0F172A">Shipment A</text>
+  <text x="684" y="325" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="25" font-weight="700" fill="#0F172A">$30</text>
+
+  <rect x="70" y="356" width="640" height="58" rx="10" fill="#FFFBEB" stroke="#FDB001" stroke-width="2.6"/>
+  <circle cx="108" cy="385" r="18" fill="#FDB001"/>
+  <text x="108" y="392" text-anchor="middle" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="19" font-weight="800" fill="#0F172A">A</text>
+  <text x="142" y="393" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" font-weight="800" fill="#0F172A">Shipment A (×2)</text>
+  <text x="684" y="393" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="25" font-weight="700" fill="#0F172A">$30</text>
+
+  <text x="70" y="454" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="20" font-weight="700" fill="#B91C1C">⊘ B missed · A + A</text>
+  <text x="706" y="468" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="40" font-weight="800" fill="#991B1B">$60</text>
+
+  <!-- SAME TOTAL pill -->
+  <rect x="242" y="514" width="296" height="44" rx="22" fill="#FDB001"/>
+  <text x="390" y="544" text-anchor="middle" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="22" font-weight="800" fill="#0F172A">= SAME $60 TOTAL</text>
+
+  <!-- Card 2: Deduplication -->
+  <rect x="42" y="574" width="696" height="272" rx="16" fill="#FFFFFF" stroke="#15803D" stroke-width="2.6"/>
+  <path d="M 58 574 H 722 A 16 16 0 0 1 738 590 V 638 H 42 V 590 A 16 16 0 0 1 58 574 Z" fill="#F0FDF4"/>
+  <text x="70" y="616" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="800" fill="#166534">✓  Per-operation dedup</text>
+
+  <rect x="70" y="656" width="640" height="58" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.8"/>
+  <circle cx="108" cy="685" r="18" fill="#0002AB"/>
+  <text x="108" y="692" text-anchor="middle" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="19" font-weight="800" fill="#FFFFFF">A</text>
+  <text x="142" y="693" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" font-weight="600" fill="#0F172A">Shipment A (retry ignored)</text>
+  <text x="684" y="693" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="25" font-weight="700" fill="#0F172A">$30</text>
+
+  <rect x="70" y="724" width="640" height="58" rx="10" fill="#F8FAFC" stroke="#0002AB" stroke-width="2.2"/>
+  <circle cx="108" cy="753" r="18" fill="#0002AB"/>
+  <text x="108" y="760" text-anchor="middle" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="19" font-weight="800" fill="#FFFFFF">B</text>
+  <text x="142" y="761" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" font-weight="700" fill="#0F172A">Shipment B</text>
+  <text x="684" y="761" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="25" font-weight="700" fill="#0F172A">$30</text>
+
+  <text x="70" y="824" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="20" font-weight="700" fill="#166534">✓ Both charged once · A + B</text>
+  <text x="706" y="832" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="38" font-weight="800" fill="#166534">$60</text>
+
+  <!-- Card 3: One-charge limit -->
+  <rect x="42" y="870" width="696" height="122" rx="16" fill="#FFFBEB" stroke="#F59E0B" stroke-width="2.4"/>
+  <text x="70" y="914" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="25" font-weight="800" fill="#92400E">▲  One-charge-per-order limit</text>
+  <text x="70" y="950" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="20" font-weight="700" fill="#78350F">Entries: A only · valid B blocked</text>
+  <text x="706" y="954" text-anchor="end" font-family="'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="38" font-weight="800" fill="#92400E">$30</text>
+</svg>
