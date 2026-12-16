@@ -4,55 +4,113 @@
 
 # Close Call
 
-Two green builds. The same four tests. Only one caught the duplicate payment when we replayed it.
+**Would your tests still catch the bug you almost shipped?**
 
-In our controlled replay, a weakened assertion checked only the `$60` total (`A, A`) instead of verifying the distinct `$30` shipments (`A, B`). **Close Call** connects a recorded near miss in Jira to verifiable evidence that a specific safeguard still catches the bug — across Jira, Confluence, Bitbucket, Rovo, Forge SQL, Forge Realtime, and deterministic rules-only detection inside Atlassian (with optional, explicitly opted-in Google Gemini API support for controlled non-public environments).
+Close Call turns a near miss recorded in Jira into a check your team can run again. Replay the old bug against today's tests, see when protection disappeared, and verify the repair.
 
-**For judges** · [Install Close Call (Jira & Confluence)](https://developer.atlassian.com/console/install/79165b94-d768-4b93-a345-209635eb3943?signature=AYABeCCFk5JwMiQXU22vX3cvBLcAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBKamoXpDB9CxokYYEI4yyYgAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJf%2BC6uduBs%2Bhy1gqwIBEIA7wM3hARylNdi14SJLRi7C1ryD%2F5vsmFnibEpVE4GR1vcZ%2Fjai%2BLtNGXc3pVIKJWP6jD7qDj64W0Z4aygAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgExyLo7k90QcCbfqhgsRxc5AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMIgIkKyiC1%2BVbUad4AgEQgDun2U%2FUlYMQIKL6l7xvV4z1EXeh7Qhekj%2F%2BeLB%2ByJZV8284fL13paa4I6NCyh8eOJBF6aVNe%2FVacpcURAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEARFnZC%2BoUkWPjoVzMY8kbN0AAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxdi9T3V3n0nFeWUjwCARCAOyJy44stthgQOQQv8Zr0ztNQyud4WsBZOHVH8awOQJ8JoYL4SQWn4EGh2siIS6TYv2lVQQEn2iyk11iLAgAAAAAMAAAQAAAAAAAAAAAAAAAAAHlWyw224d%2Bv77A4kUz3OJL%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKvqgolK8513xEbDTq%2B4khIrqdW0AWde61MnCH4MMhOpqNi%2FFQqzmjmIOX8NZNHa2hgh3UmUloBaF9kjB0zlZLNCqk%3D&product=jira&product=confluence) · [Install Bitbucket Companion (optional)](https://developer.atlassian.com/console/install/31414cdc-0334-48f2-bd03-c380c6ed4406?signature=AYABeBUniBpcZbg1%2BRnN26591akAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB1FBf937tvaZDg%2F2Stt8QggAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDPGZh2nj9CLodCuE8wIBEIA7Bs2aCPAfd%2BbIMeFO2wff2HOUOshB5%2FjIqJsRB49ClNpoWYuip1gQYD4NPC0H6%2B4drQy3%2FKIRU%2FS00tQAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFe0pLm3HpKCDbMQG9TQoWmAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMhmbyuj7QPugephgxAgEQgDsnzJubmwq5hreadKTbiRVEHoEeheg0SWgdNotGpEtlm2rFqKIz5dwlo2SOooEWeolCCm8sLHtK2Duk5gAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAfP88Fn70LQLnNNw45%2B16GIAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAw%2FyncTjUNbQ0szfYYCARCAO0%2FdmUoUz6vjmbUaRBW%2F9zMzcqBC8bVZGbIqdzayo0w3dPZd2A5cGMc8Wl1tla5jIs0NT72c9gXBUF%2BhAgAAAAAMAAAQAAAAAAAAAAAAAAAAABfKMG%2FkIPCZb6OlPDcPmGX%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJv76RxzRI8fDHOdqPn6Qp57I3B8PZ3PUiMHnHXrXZ2rU%2Fd2ZGBd%2F11%2FfjfDTNNgvh2L4fY9ipL59q5Ean0fivx3Fw%3D&product=bitbucket) · [Walkthrough & judge route](docs/testing-instructions.md) · [Architecture & boundaries](docs/architecture.md) · [Evidence appendix](docs/evidence-appendix.md) · [Self-case-study](docs/self-case-study.md) · [Evaluation](docs/evaluation.md) · [Verification log](docs/progress.md) · [Architecture decisions](docs/decisions.md)
+**Two green builds. The same four tests. Only one caught the duplicate charge.**
 
-## The core example: duplicate payment capture
+[Install Close Call](https://developer.atlassian.com/console/install/79165b94-d768-4b93-a345-209635eb3943?signature=AYABeCCFk5JwMiQXU22vX3cvBLcAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBKamoXpDB9CxokYYEI4yyYgAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJf%2BC6uduBs%2Bhy1gqwIBEIA7wM3hARylNdi14SJLRi7C1ryD%2F5vsmFnibEpVE4GR1vcZ%2Fjai%2BLtNGXc3pVIKJWP6jD7qDj64W0Z4aygAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgExyLo7k90QcCbfqhgsRxc5AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMIgIkKyiC1%2BVbUad4AgEQgDun2U%2FUlYMQIKL6l7xvV4z1EXeh7Qhekj%2F%2BeLB%2ByJZV8284fL13paa4I6NCyh8eOJBF6aVNe%2FVacpcURAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEARFnZC%2BoUkWPjoVzMY8kbN0AAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxdi9T3V3n0nFeWUjwCARCAOyJy44stthgQOQQv8Zr0ztNQyud4WsBZOHVH8awOQJ8JoYL4SQWn4EGh2siIS6TYv2lVQQEn2iyk11iLAgAAAAAMAAAQAAAAAAAAAAAAAAAAAHlWyw224d%2Bv77A4kUz3OJL%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKvqgolK8513xEbDTq%2B4khIrqdW0AWde61MnCH4MMhOpqNi%2FFQqzmjmIOX8NZNHa2hgh3UmUloBaF9kjB0zlZLNCqk%3D&product=jira&product=confluence) · [Try the two-minute example](docs/testing-instructions.md) · [Run it locally](#run-it-locally)
 
-An order has two authorized `$30` shipments, **`A`** and **`B`**. A network retry sends **`A, A, B`**.
+*The read-only example opens inside Jira after installation — no setup, writes, or Bitbucket connection required.*
 
-- The **defective ledger** records **`A, A`** (`$60` total — duplicate capture on `A`, missing `B`).
-- The **correct ledger** records **`A, B`** (`$60` total — each authorized shipment captured once).
-- An **over-broad fix** ("allow at most one capture per order") stops the retry of `A` but incorrectly blocks authorized shipment **`B`**. **Refunds** is the team whose Confluence policy (*Partial Capture & Split Settlement*) identifies that exception.
+![Comparison card in Close Call's read-only example: both the earlier build and the selected build pass all 4 ordinary tests. The earlier replay catches the duplicate charge, while the later replay misses it and records shipment A twice for the same $60 total.](docs/assets/readme/compare-runs.png)
 
-A three-way behavioral replay checks all three variants (`original` defect, `overcorrection`, and `corrected`) with the same selected tests. Across **five Payments stages** (`before`, `moved` discovery gap, `direct` file run, `weakened` assertion where all 4 tests still pass, and `restored`) plus **two additional domains** (**Inventory** stock reservation and **Scheduling** daylight-saving recurrence), the local verifier executes **21 real `pytest` runs** in isolated temporary directories.
+*Controlled example in the installed Jira interface (recorded replay runs). Both builds passed all four tests. Replay exposed what the total hid: shipment A was charged twice, and shipment B was missed.*
 
-## Fastest way to explore Close Call
+## What did the green build miss?
 
-Opening Close Call in Jira gives first-time users three clear choices without requiring Bitbucket, Confluence, or AI budget up front:
+Two $30 shipments, **A** and **B**, are authorized. A retry produces `A → A → B`. A ledger capped at two entries can keep the right $60 total while recording the wrong shipments.
 
-1. **Explore a complete example (~2 minutes, read-only)** — Browse the full labeled Billing/Refunds/Checkout example (Defense Map, **Protection effectiveness**, Pattern Timeline, decision-first **Compare runs**, Refunds split-shipment exception, **Changes at risk**, and **Setup & privacy**) with zero SQL writes, LLM calls, or project changes.
-2. **Try a challenge (~60 seconds, zero writes)** — Open browser-local **Counterexample discovery** across Payments, Inventory, and Scheduling, **Blind challenge mode** (`Predict → Diagnose → Reveal → Next case`), or the **Ledger simulator** directly.
-3. **Check project setup (live product)** — Jump directly to **Setup & privacy** readiness status (`Verified`, `Configured`, `Using Jira fallback`, `Needs setup`, `Unknown`) and connect Jira, optional Confluence, Teamwork Graph, Rovo/MCP, and the optional Bitbucket companion.
+This table compares the three code variants under replay (separate from the earlier vs. later test suites above):
 
-## Rovo Agent, Open-source Skill (`SKILL.md`) & 10 Declared MCP Tools
+| Code variant | Entries | Total | Outcome |
+| --- | --- | ---: | --- |
+| Apply each attempt until cap | A, A | $60 | A charged twice, B missed |
+| Limit order to one charge | A | $30 | Valid shipment B blocked |
+| Deduplicate each operation | A, B | $60 | Both charged once |
 
-Close Call declares `app.rovo` (`tag: closecal`), the **Close Call** Rovo agent, the open-source coding-agent skill at [`apps/main/src/skills/check-close-calls-before-change/SKILL.md`](apps/main/src/skills/check-close-calls-before-change/SKILL.md), and **10 Atlassian MCP tools** (`rovo:mcp`, per-app Forge MCP endpoint `https://mcp.atlassian.com/forge/79165b94-d768-4b93-a345-209635eb3943`; see the [canonical MCP tool inventory](docs/architecture.md#mcp-tool-inventory)). Production v2.3.0 listed all 10 MCP tools via external OAuth 2.1 PKCE (`2026-12-16`). Two read-only calls (`query_org_memory` and `investigate_change_risk`) succeeded against an empty ledger with 0 errors in Forge production logs. The populated-ledger checks (`CCBILL` retrieval and `NOACCESS999` viewer-denial wording) used the previous development registration (`2026-12-15`, see [Evidence appendix](docs/evidence-appendix.md)):
+## Where did protection break?
 
-<!-- mcp-inventory:start -->
-- **Read-only (`GET`) organizational memory, defense map & preflight checks:** `query_org_memory`, `investigate_change_risk`, `get_close_calls`, `get_defense_map`, `get_protection_status`, `get_agent_guardrails`, `preflight_audit_diff`
-- **Write / stateful actions requiring human confirmation:** `report_close_call` (`CREATE` write action — creates a pending close-call suggestion only, never auto-confirmed), `start_fire_drill` (`CREATE` — issues a single-use bound drill token), `complete_fire_drill` (`UPDATE` — records an `Attested` local drill receipt pending human confirmation; never claims `CI-confirmed` or `Observed` status)
-<!-- mcp-inventory:end -->
+A reviewer catches the retry issue in Jira. A human confirms the lesson and links a safeguard.
 
-## Reproduce locally
+![Traced Defense Map in Close Call's read-only example: the duplicate payment capture close call slips past Tests, CI, and AI review before stopping at Human review. The Tests cell is outlined in red as protection lost with a D badge for previously demonstrated.](docs/assets/readme/defense-map.png)
 
-Requires Node 22+ (tested on Node 24/26), npm, Python 3, and Git. No Atlassian account or external repository connection is needed:
+*Read-only example (`EXAMPLE-BILL`) in the installed Jira interface. The traced near miss slipped past Tests, CI, and AI review before stopping at Human review; `Tests` shows a lost safeguard previously marked `D` (Demonstrated).*
 
-```sh
-npm ci
-npm run build
-npm run check
-npm run test:coverage
-npm run eval:rules
-npm run eval:study
+A **missing test** needs test discovery fixed. A test that still runs with a **weakened assertion** needs a better assertion.
+
+## Why did Refunds reject the obvious fix?
+
+Limiting each order to one charge would block valid split shipments.
+
+![Refunds Team requests card in Close Call's read-only example: the retry lesson applies, while the proposed one-capture-per-order fix conflicts with the cited sample policy Partial Capture and Split Settlement, followed by an approved Adapt contrast pair.](docs/assets/readme/refunds-conflict.png)
+
+*Read-only example (`EXAMPLE-REFUNDS`) in the installed Jira interface.*
+
+A receiving team keeps its exception private, then explicitly approves the de-identified contrast pair it shares back (`A, A → A` and `A, B → A, B`). This example uses static sample policy text, separate from live automated Confluence analysis (off by default).
+
+## How do we know the repair works?
+
+The team checks operation identity, so replay rejects both bad variants (`A, A` and `A`) and accepts the correct one (`A, B`).
+
+![After repair callout in Close Call's read-only example: commit e5f6a7b is marked Restored (Demonstrated) and labeled Example Artifact SAMPLE-204, explaining that replay alone never grants Observed credit.](docs/assets/readme/repair-verified.png)
+
+*Read-only example in Jira (`EXAMPLE ARTIFACT SAMPLE-204`). Replay restores the safeguard as **Demonstrated**; **Observed** remains unproven until a later, distinct catch occurs during ordinary work.*
+
+A successful replay earns **Demonstrated**. **Observed** requires a later, independent catch during ordinary work.
+
+## Can you fool the test yourself?
+
+Open **Close Call → Try a challenge** in Jira to predict the failure in **Blind challenge mode** before revealing the change. The same approach ships for **Inventory** stock reservations and **Scheduling** across daylight-saving changes.
+
+## Built on Atlassian
+
+This diagram shows the **connected workflow** (adapted from [architecture & boundaries](docs/architecture.md)). The read-only example runs locally in the browser without these integrations.
+
+```mermaid
+flowchart TD
+    A["Jira · Confirm a near miss"] --> B["Close Call on Forge · Link a safeguard"]
+    C["Confluence · Review a team exception"] -.-> B
+    B --> D["Bitbucket Pipelines · Replay three variants"]
+    D --> E["Jira · Compare runs and verify the repair"]
+    B -.-> F["Rovo and MCP · Check related work before a change"]
+
+    classDef core fill:#0002ab,stroke:#60a5fa,color:#ffffff,stroke-width:1.5px;
+    classDef jira fill:#ffffff,stroke:#0002ab,color:#0f172a,stroke-width:1.5px;
+    classDef optional fill:#fff8e1,stroke:#fdb001,color:#1f2937,stroke-width:1.5px;
+
+    class B core;
+    class A,E jira;
+    class C,D,F optional;
 ```
 
-`npm run check` runs TypeScript type-checking, ESLint + the UI Design System token guard, strict Forge manifest validation (`npm run validate:manifests`), submission link/anchor and exact manifest MCP tool-inventory validation (`npm run validate:docs`), and the full Vitest suite.
+*Plain-text flow: confirm a near miss in Jira, link a safeguard in Close Call on Forge, optionally review a team exception in Confluence, replay three variants in Bitbucket Pipelines, compare runs and verify the repair in Jira, and optionally check related work via Rovo and MCP before changing code.*
 
-To execute all **21 local `pytest` replays** across the 5 Payments stages, Inventory, and Scheduling (and verify exact JUnit test selection & failure parity against [recorded histories](packages/demo-data/recorded-runs/billing-retry-runs.json)):
+In Rovo or MCP, ask: *"Would limiting each order to one charge break split shipments?"* Close Call returns matching lessons, the smallest counterexample, accepted exceptions, and protection status — and reports insufficient evidence instead of guessing or leaking restricted records.
+
+## What we verified
+
+During live integration testing, a local SQLite test passed despite four SQL placeholders and only two bound values; TiDB rejected it, and the team added a regression check (a development defect, not a customer incident or a catch made by Close Call). Fixture counts and offline benchmarks never represent adoption, prevented losses, dollars saved, or live AI accuracy.
+
+| Area | Verified scope | Details |
+| --- | --- | --- |
+| Automated checks | 259 tests passed across 45 files (`npm run check`) | [Evidence appendix](docs/evidence-appendix.md) |
+| Local replay | 21 `pytest` runs across Payments, Inventory, and Scheduling | [Verification log](docs/progress.md) |
+| Offline benchmarks | Self-written synthetic comment, diff, citation, and temporal checks | [Evaluation](docs/evaluation.md) |
+| Development defect | TiDB 4-vs-2 SQL placeholder mismatch and regression check | [Real development defect](docs/self-case-study.md) |
+
+Production deployments recorded in the log are main `v2.4.0` and companion `v2.2.0`. MCP verification on main `v2.3.0` listed ten tools and ran two read-only calls against an empty ledger; earlier populated-ledger and full live Bitbucket checks used the previous development registration.
+
+## Try it and reproduce it
+
+**In Jira:** After installation (one-time org-admin scope consent), any project viewer can open **Close Call** and select **Explore a complete example** or **Try a challenge** — no optional provider, Bitbucket pairing, or demo provisioning needed. See the [walkthrough & judge route](docs/testing-instructions.md).
+
+**Public default:** Public installs run in rules-only mode inside Atlassian with external Gemini off.
+
+### Run it locally
+
+Requires Node 22+ (tested on Node 24/26), npm, Python 3, and Git (no Atlassian account needed). Run all 21 local `pytest` replays:
 
 ```sh
 cd demo-repo
@@ -62,7 +120,52 @@ python3 -m venv .venv
 .venv/bin/python verify-replay.py
 ```
 
-## Repository layout
+Build and run the repository checks from the root:
+
+```sh
+npm ci
+npm run build
+npm run check
+```
+
+Optional CI replay: [Install Bitbucket Companion (optional)](https://developer.atlassian.com/console/install/31414cdc-0334-48f2-bd03-c380c6ed4406?signature=AYABeBUniBpcZbg1%2BRnN26591akAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB1FBf937tvaZDg%2F2Stt8QggAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDPGZh2nj9CLodCuE8wIBEIA7Bs2aCPAfd%2BbIMeFO2wff2HOUOshB5%2FjIqJsRB49ClNpoWYuip1gQYD4NPC0H6%2B4drQy3%2FKIRU%2FS00tQAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFe0pLm3HpKCDbMQG9TQoWmAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMhmbyuj7QPugephgxAgEQgDsnzJubmwq5hreadKTbiRVEHoEeheg0SWgdNotGpEtlm2rFqKIz5dwlo2SOooEWeolCCm8sLHtK2Duk5gAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAfP88Fn70LQLnNNw45%2B16GIAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAw%2FyncTjUNbQ0szfYYCARCAO0%2FdmUoUz6vjmbUaRBW%2F9zMzcqBC8bVZGbIqdzayo0w3dPZd2A5cGMc8Wl1tla5jIs0NT72c9gXBUF%2BhAgAAAAAMAAAQAAAAAAAAAAAAAAAAABfKMG%2FkIPCZb6OlPDcPmGX%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJv76RxzRI8fDHOdqPn6Qp57I3B8PZ3PUiMHnHXrXZ2rU%2Fd2ZGBd%2F11%2FfjfDTNNgvh2L4fY9ipL59q5Ean0fivx3Fw%3D&product=bitbucket) and follow the [Bitbucket replay instructions](snippets/README.md).
+
+**Privacy:** Human confirmation gates every saved record and cross-team share. Viewer permissions are checked on every read, with no raw comments, source code, diffs, prompts/outputs, bridge secrets, or blame scores stored. Adapt notes stay private to the receiving team unless explicitly approved. See [full architecture & boundaries](docs/architecture.md).
+
+## Technical reference
+
+<details>
+<summary>Rovo agent, coding-agent skill, and MCP tool inventory (10 tools)</summary>
+
+Close Call declares `app.rovo` (`tag: closecal`), the **Close Call** Rovo agent, the open-source coding-agent skill at [`apps/main/src/skills/check-close-calls-before-change/SKILL.md`](apps/main/src/skills/check-close-calls-before-change/SKILL.md), and **10 Atlassian MCP tools** (`rovo:mcp`).
+
+Per-app Forge MCP endpoint (OAuth 2.1 PKCE, after enabling external MCP exposure in Atlassian Administration; see the [canonical MCP tool inventory](docs/architecture.md#mcp-tool-inventory)):
+
+```text
+https://mcp.atlassian.com/forge/79165b94-d768-4b93-a345-209635eb3943
+```
+
+<!-- mcp-inventory:start -->
+- **Read-only (`GET`) organizational memory, defense map & preflight checks:** `query_org_memory`, `investigate_change_risk`, `get_close_calls`, `get_defense_map`, `get_protection_status`, `get_agent_guardrails`, `preflight_audit_diff`
+- **Write / stateful actions requiring human confirmation:** `report_close_call` (`CREATE` write action — creates a pending close-call suggestion only, never auto-confirmed), `start_fire_drill` (`CREATE` — issues a single-use bound drill token), `complete_fire_drill` (`UPDATE` — records an `Attested` local drill receipt pending human confirmation; never claims `CI-confirmed` or `Observed` status)
+<!-- mcp-inventory:end -->
+
+Production `v2.3.0` (`2026-12-16`) listed all 10 unsuffixed tools via OAuth 2.1 PKCE and invoked two read-only calls (`query_org_memory` and `investigate_change_risk`) against an empty ledger with zero errors in Forge production logs. Earlier populated-ledger checks (`CCBILL` retrieval and `NOACCESS999` viewer-denial wording) used the previous development registration (`2026-12-15`, see [Evidence appendix](docs/evidence-appendix.md)). Development installations suffix tool names with `_development` (for example, `query_org_memory_development`).
+
+</details>
+
+<details>
+<summary>Developer checks and repository map</summary>
+
+`npm run check` runs TypeScript type-checking, ESLint plus the UI Design System token guard, strict Forge manifest validation (`npm run validate:manifests`), documentation link/anchor and exact manifest MCP tool-inventory validation (`npm run validate:docs`), and the full Vitest suite. Additional verification commands from the repository root:
+
+```sh
+npm run test:coverage
+npm run eval:rules
+npm run eval:study
+```
+
+`demo-repo/verify-replay.py` verifies exact JUnit test selections and failures against [recorded histories](packages/demo-data/recorded-runs/billing-retry-runs.json).
 
 | Component | Responsibility |
 | --- | --- |
@@ -73,6 +176,19 @@ python3 -m venv .venv
 | [Demo repository](demo-repo/SCENARIOS.md) & [pipeline snippet](snippets/README.md) | 21-execution multi-domain `pytest` challenges (5 Payments stages + Inventory + Scheduling) and drop-in Bitbucket Pipelines replay setup |
 | [Evaluation](evaluation/) & [docs](docs/) | Offline rule benchmarks (`eval:rules`), hardened human study analyzer (`eval:study`), [study kit](docs/study-kit/facilitator-script.md), [self-case-study](docs/self-case-study.md), [architecture](docs/architecture.md), and [evidence appendix](docs/evidence-appendix.md) |
 
-## Privacy & safety principles
+</details>
 
-Close Call is strictly advisory and designed around psychological safety: public installs run in **rules-only mode inside Atlassian by default** (daily AI caps default to `0` and zero project text is sent to an external AI provider unless explicitly opted in for an eligible environment); raw comments, source code, diffs, prompts/outputs, and bridge credentials are never stored in SQL or logs; there are no per-person blame scores; Adapt drafts stay private to the receiving team until explicit contrast-pair approval; cross-team views are de-identified, small-group suppressed (`n < 5`), and permission-checked at view time; and all automated captures, guardrails, repair issues, and cross-team shares require explicit human confirmation. See [Architecture & boundaries](docs/architecture.md), [Architecture decisions](docs/decisions.md), and [MIT License](LICENSE).
+<details>
+<summary>Deeper design docs, study kit, and license</summary>
+
+- [Walkthrough & judge route](docs/testing-instructions.md) — non-admin route, install-time consent, live runbooks, and troubleshooting
+- [Architecture & data boundaries](docs/architecture.md) — end-to-end flow, permission enforcement, Forge modules, and canonical MCP table
+- [Architecture decisions](docs/decisions.md) — design rationale and trade-offs
+- [Evidence appendix](docs/evidence-appendix.md) — claim-by-claim provenance table
+- [Verification log](docs/progress.md) — chronological local and live deployment checks
+- [Evaluation](docs/evaluation.md) — offline synthetic benchmark outputs and limits
+- [Real development defect](docs/self-case-study.md) — TiDB SQL placeholder mismatch case study
+- [Study kit facilitator script](docs/study-kit/facilitator-script.md) — independent human study materials (`protocol_ready_no_human_sessions`)
+- [MIT License](LICENSE)
+
+</details>
