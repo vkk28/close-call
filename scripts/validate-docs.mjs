@@ -16,10 +16,8 @@ export const SUBMISSION_DOC_FILES = [
   'README.md',
   'docs/architecture.md',
   'docs/decisions.md',
-  'docs/devpost-writeup.md',
   'docs/evaluation.md',
   'docs/evidence-appendix.md',
-  'docs/forum-question-draft.md',
   'docs/impact-study-protocol.md',
   'docs/m0-findings.md',
   'docs/progress.md',
@@ -298,7 +296,6 @@ export function validateMcpToolInventory(
   const scanFiles = options.scanFiles ?? [
     'README.md',
     'docs/architecture.md',
-    'docs/devpost-writeup.md',
     'docs/evidence-appendix.md',
     'docs/testing-instructions.md',
     'docs/progress.md',
