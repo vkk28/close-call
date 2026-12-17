@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  workspace:
+    name: Workspace · Node 24
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check
+
+  replay:
+    name: Replay · Python 3.12
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: demo-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pytest in virtual environment
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install pytest
+      - name: Run baseline tests
+        run: .venv/bin/python -m pytest -q
+      - name: Verify recorded replay outcomes
+        # Deliberately broken variants are expected to fail inside temp dirs;
+        # verify-replay.py exits 0 when all 21 runs match recorded outcomes.
+        run: .venv/bin/python verify-replay.py

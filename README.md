@@ -11,7 +11,7 @@ Close Call turns a near miss in Jira into a check you can run again. Replay the 
 
 **Two green builds. The same four tests. Only one caught the duplicate charge.**
 
-**[Install Close Call](https://developer.atlassian.com/console/install/79165b94-d768-4b93-a345-209635eb3943?signature=AYABeCCFk5JwMiQXU22vX3cvBLcAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBKamoXpDB9CxokYYEI4yyYgAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJf%2BC6uduBs%2Bhy1gqwIBEIA7wM3hARylNdi14SJLRi7C1ryD%2F5vsmFnibEpVE4GR1vcZ%2Fjai%2BLtNGXc3pVIKJWP6jD7qDj64W0Z4aygAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgExyLo7k90QcCbfqhgsRxc5AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMIgIkKyiC1%2BVbUad4AgEQgDun2U%2FUlYMQIKL6l7xvV4z1EXeh7Qhekj%2F%2BeLB%2ByJZV8284fL13paa4I6NCyh8eOJBF6aVNe%2FVacpcURAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEARFnZC%2BoUkWPjoVzMY8kbN0AAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxdi9T3V3n0nFeWUjwCARCAOyJy44stthgQOQQv8Zr0ztNQyud4WsBZOHVH8awOQJ8JoYL4SQWn4EGh2siIS6TYv2lVQQEn2iyk11iLAgAAAAAMAAAQAAAAAAAAAAAAAAAAAHlWyw224d%2Bv77A4kUz3OJL%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKvqgolK8513xEbDTq%2B4khIrqdW0AWde61MnCH4MMhOpqNi%2FFQqzmjmIOX8NZNHa2hgh3UmUloBaF9kjB0zlZLNCqk%3D&product=jira&product=confluence)** · **[Try the two-minute example](docs/testing-instructions.md)** · **[Run it locally](#run-it-locally)**
+**[Watch Demo (3:47)](https://youtu.be/By8r86A6ABg)** · **[Install Close Call](https://developer.atlassian.com/console/install/79165b94-d768-4b93-a345-209635eb3943?signature=AYABeCCFk5JwMiQXU22vX3cvBLcAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBKamoXpDB9CxokYYEI4yyYgAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJf%2BC6uduBs%2Bhy1gqwIBEIA7wM3hARylNdi14SJLRi7C1ryD%2F5vsmFnibEpVE4GR1vcZ%2Fjai%2BLtNGXc3pVIKJWP6jD7qDj64W0Z4aygAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgExyLo7k90QcCbfqhgsRxc5AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMIgIkKyiC1%2BVbUad4AgEQgDun2U%2FUlYMQIKL6l7xvV4z1EXeh7Qhekj%2F%2BeLB%2ByJZV8284fL13paa4I6NCyh8eOJBF6aVNe%2FVacpcURAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEARFnZC%2BoUkWPjoVzMY8kbN0AAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxdi9T3V3n0nFeWUjwCARCAOyJy44stthgQOQQv8Zr0ztNQyud4WsBZOHVH8awOQJ8JoYL4SQWn4EGh2siIS6TYv2lVQQEn2iyk11iLAgAAAAAMAAAQAAAAAAAAAAAAAAAAAHlWyw224d%2Bv77A4kUz3OJL%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKvqgolK8513xEbDTq%2B4khIrqdW0AWde61MnCH4MMhOpqNi%2FFQqzmjmIOX8NZNHa2hgh3UmUloBaF9kjB0zlZLNCqk%3D&product=jira&product=confluence)** · **[Try the two-minute example](docs/testing-instructions.md)** · **[Run it locally](#run-it-locally)**
 
 *The read-only example is available inside Jira after installation and needs no Bitbucket connection or AI key.*
 
@@ -140,7 +140,7 @@ Bitbucket replay, Confluence reads, Teamwork Graph, external MCP, and optional G
 
 ## What we verified
 
-Integration testing exposed a local SQLite test passing with four SQL placeholders and two bound values; TiDB rejected it, and the team added a regression guard (not a customer incident or a Close Call catch). Fixture counts and offline benchmarks are not adoption, prevented losses, savings, live AI accuracy, or guaranteed zero cost.
+Integration testing uncovered a local SQL binding defect (not a customer incident or Close Call catch), and the team added a regression check. Synthetic benchmarks do not measure real-world adoption or savings; see the [evidence appendix](docs/evidence-appendix.md) for detailed limitations.
 
 | Area | Verified scope | Source |
 | --- | --- | --- |
@@ -157,7 +157,7 @@ Integration testing exposed a local SQLite test passing with four SQL placeholde
 
 ### Run it locally
 
-Requires Node 22+ (tested on Node 24/26), npm, Python 3, and Git. Run all 21 local `pytest` replays:
+Run all 21 local `pytest` replays with **Git, Python 3, and `pytest`** (no Atlassian account required):
 
 ```sh
 cd demo-repo
@@ -165,9 +165,10 @@ python3 -m venv .venv
 .venv/bin/python -m pip install pytest
 .venv/bin/python -m pytest -q
 .venv/bin/python verify-replay.py
+cd ..
 ```
 
-Build and run the repository checks from the root:
+Build and run the workspace checks from the repository root with **Node 22+ and npm**:
 
 ```sh
 npm ci
@@ -207,7 +208,7 @@ https://mcp.atlassian.com/forge/79165b94-d768-4b93-a345-209635eb3943
 - **Write / stateful actions requiring human confirmation:** `report_close_call` (`CREATE` write action — creates a pending close-call suggestion only, never auto-confirmed), `start_fire_drill` (`CREATE` — issues a single-use bound drill token), `complete_fire_drill` (`UPDATE` — records an `Attested` local drill receipt pending human confirmation; never claims `CI-confirmed` or `Observed` status)
 <!-- mcp-inventory:end -->
 
-**Deployment & live-check context:** The [verification log](docs/progress.md) records production deployments of the main app at `v2.4.0` and the Bitbucket companion at `v2.2.0`. Production `v2.3.0` (`2026-12-16`) listed all 10 unsuffixed tools via OAuth 2.1 PKCE and invoked two read-only calls (`query_org_memory` and `investigate_change_risk`) against an empty ledger with zero errors in Forge production logs. Earlier populated-ledger checks (`CCBILL` retrieval and `NOACCESS999` viewer-denial wording) and full live three-stage Bitbucket replay checks used an earlier development registration (`2026-12-14`–`2026-12-15`, see [Evidence appendix](docs/evidence-appendix.md)). Development installations suffix tool names with `_development` (for example, `query_org_memory_development`).
+**Live verification.** On December 16, 2026, we tested Close Call v2.4.0 in a disposable Jira project. Rovo and an external Forge MCP client retrieved a confirmed retry lesson and excluded a private, unconfirmed suggestion. The client discovered all 10 tools and successfully called `query_org_memory` and `investigate_change_risk`. See the [verification log](docs/progress.md) and [evidence appendix](docs/evidence-appendix.md) for the earlier checks and the optional Bitbucket companion. Development installations suffix tool names with `_development` (for example, `query_org_memory_development`).
 
 </details>
 
